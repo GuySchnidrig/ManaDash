@@ -52,8 +52,7 @@ format:
                 width: 100% !important;
                 max-width: none !important;
                 display: grid;
-                grid-template-columns: repeat(6, minmax(150px, 1fr));
-                gap: 14px;
+                gap: 10px;
                 align-items: start;
                 height: auto !important;
                 min-height: 0 !important;
@@ -72,7 +71,34 @@ format:
                 opacity: 0.7;
                 text-transform: uppercase;
                 letter-spacing: 0.04em;
+                text-align: center;
                 margin-bottom: 6px;
+            }
+
+            /* Deck panel: size to content instead of stretching to fill */
+            .card:has(.cmc-grid),
+            .card:has(.cmc-grid) .card-body,
+            .card:has(.cmc-grid) .cell-output,
+            .card:has(.cmc-grid) .cell-output .html-fill-container {
+                display: block !important;
+                height: auto !important;
+                flex: none !important;
+            }
+
+            .card:has(.cmc-grid) .code-copy-outer-scaffold,
+            .card:has(.cmc-grid) .cell-code {
+                display: none !important;
+            }
+
+            .deck-row-label {
+                font-size: 12px;
+                font-weight: 600;
+                opacity: 0.7;
+                margin: 18px 0 6px;
+            }
+
+            .deck-row-label:first-of-type {
+                margin-top: 0;
             }
 
             /* Card stack */
@@ -85,10 +111,10 @@ format:
             }
 
             .card-stack img {
-                width: 75%;
+                width: 92%;
                 border-radius: 4.75% / 3.5%;
                 display: block;
-                margin-top: -90%;
+                margin-top: -110%;
                 margin-left: auto;
                 margin-right: auto;
                 box-shadow: 0 1px 4px rgba(0,0,0,0.35);
@@ -98,6 +124,34 @@ format:
 
             .card-stack img:first-child {
                 margin-top: 0;
+            }
+
+            .card-stack img {
+                cursor: zoom-in;
+            }
+
+            /* Full-size card on tap/click */
+            .card-zoom {
+                position: fixed;
+                inset: 0;
+                z-index: 2000;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 16px;
+                background: rgba(0, 0, 0, 0.75);
+                cursor: zoom-out;
+            }
+
+            .card-zoom[hidden] {
+                display: none;
+            }
+
+            .card-zoom img {
+                max-width: min(92vw, 488px);
+                max-height: 92vh;
+                border-radius: 4.75% / 3.5%;
+                box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
             }
 
             .card-stack img:hover {
@@ -150,6 +204,17 @@ format:
             .quarto-dashboard .dashboard-row > .card:has(.stat-grid) > .card-body {
                 padding-top: 8px !important;
                 padding-bottom: 8px !important;
+            }
+            /* Phones: stats wrap three to a row */
+            @media (max-width: 575.98px) {
+                .stat-grid {
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    row-gap: 10px;
+                }
+
+                .stat-value {
+                    white-space: normal;
+                }
             }
             </style>
 engine: jupyter
@@ -368,50 +433,109 @@ selectedCards = {
 
 ```{ojs}
 //| output: false
-// Same bucketing as group_cards_by_cmc(): 0-4 then everything 5+ together.
-CMC_KEYS = ["0", "1", "2", "3", "4", "5+"]
+// Tap or click a card to see it full size; tap anywhere or press Esc to close.
+showCard = {
+  const overlay = document.createElement("div");
+  overlay.className = "card-zoom";
+  overlay.hidden = true;
+  const img = document.createElement("img");
+  overlay.appendChild(img);
+  document.body.appendChild(overlay);
 
-bucket = c => c.cmc >= 5 ? "5+" : String(Math.trunc(c.cmc || 0))
+  const close = () => { overlay.hidden = true; };
+  overlay.addEventListener("click", close);
+  const onKey = e => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  invalidation.then(() => {
+    document.removeEventListener("keydown", onKey);
+    overlay.remove();
+  });
 
-cardGrid = cards => {
+  return c => {
+    img.src = c.image_src;
+    img.alt = c.card_name;
+    overlay.hidden = false;
+  };
+}
+```
+
+```{ojs}
+//| output: false
+// CubeCobra-style layout: shared CMC columns, creatures on top,
+// everything else (lands in column 0) below. Phones get five wider columns
+// (0-1, 2, 3, 4, 5+) so the cards stay big enough to recognise.
+WIDE_KEYS = ["0", "1", "2", "3", "4", "5", "6", "7+"]
+
+wideBucket = c =>
+  c.is_land ? "0" : c.cmc >= 7 ? "7+" : String(Math.trunc(c.cmc || 0))
+
+NARROW_KEYS = ["0-1", "2", "3", "4", "5+"]
+
+narrowBucket = c =>
+  c.is_land || c.cmc < 2 ? "0-1" : c.cmc >= 5 ? "5+" : String(Math.trunc(c.cmc))
+
+byCmc = (a, b) =>
+  d3.ascending(a.is_land, b.is_land) ||
+  d3.ascending(a.cmc, b.cmc) ||
+  d3.ascending(a.card_name, b.card_name)
+
+cmcRow = (cards, layout, withHeader) => {
+  const row = document.createElement("div");
+  row.className = "cmc-grid";
+  row.style.gridTemplateColumns = `repeat(${layout.keys.length}, minmax(0, 1fr))`;
+  const groups = d3.group(cards, layout.bucket);
+
+  for (const k of layout.keys) {
+    const group = (groups.get(k) ?? []).sort(byCmc);
+    const column = document.createElement("div");
+
+    if (withHeader) {
+      const header = document.createElement("div");
+      header.className = "cmc-col-head";
+      header.textContent = k;
+      column.appendChild(header);
+    }
+
+    const stack = document.createElement("div");
+    stack.className = "card-stack";
+    for (const c of group) {
+      const img = document.createElement("img");
+      img.src = c.image_src;
+      img.alt = c.card_name;
+      img.title = c.card_name;
+      img.loading = "lazy";
+      img.addEventListener("click", () => showCard(c));
+      stack.appendChild(img);
+    }
+
+    column.appendChild(stack);
+    row.appendChild(column);
+  }
+  return row;
+};
+
+deckGrid = (cards, narrow) => {
   const root = document.createElement("div");
-  root.className = "cmc-grid";
-
   if (!cards.length) {
     root.innerHTML = `<p class="text-muted">No cards.</p>`;
     return root;
   }
 
-  const groups = d3.group(cards, bucket);
+  const layout = narrow
+    ? {keys: NARROW_KEYS, bucket: narrowBucket}
+    : {keys: WIDE_KEYS, bucket: wideBucket};
+  const rows = [
+    ["Creatures", cards.filter(c => c.is_creature)],
+    ["Non-Creatures", cards.filter(c => !c.is_creature)],
+  ];
 
-  for (const k of CMC_KEYS) {
-    const group = groups.get(k);
-    if (!group) continue;
-
-    const column = document.createElement("div");
-
-    const header = document.createElement("div");
-    header.className = "cmc-col-head";
-    header.textContent = `CMC ${k} · ${group.length}`;
-
-    const stack = document.createElement("div");
-    stack.className = "card-stack";
-
-    for (const c of group) {
-      const img = document.createElement("img");
-
-      img.src = c.image_src;
-      img.alt = c.card_name;
-      img.title = c.card_name;
-      img.loading = "lazy";
-
-      stack.appendChild(img);
-    }
-
-    column.appendChild(header);
-    column.appendChild(stack);
-    root.appendChild(column);
-  }
+  rows.forEach(([label, group], i) => {
+    const head = document.createElement("div");
+    head.className = "deck-row-label";
+    head.textContent = `${label} · ${group.length}`;
+    root.appendChild(head);
+    root.appendChild(cmcRow(group, layout, i === 0));
+  });
 
   return root;
 };
@@ -470,23 +594,9 @@ selectedDeck === undefined
 
 # Main Content
 
-### Row 
+### Row
 
 ```{ojs}
-//| title: "Creatures"
-cardGrid(selectedCards.filter(c => c.is_creature && !c.is_land))
-```
-
-## Row
-
-```{ojs}
-//| title: "Non-Creatures"
-cardGrid(selectedCards.filter(c => !c.is_creature && !c.is_land))
-```
-
-## Row
-
-```{ojs}
-//| title: "Nonbasic Lands"
-cardGrid(selectedCards.filter(c => c.is_land))
+//| title: "Deck"
+deckGrid(selectedCards, width < 576)
 ```

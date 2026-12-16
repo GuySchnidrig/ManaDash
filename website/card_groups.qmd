@@ -203,6 +203,11 @@ pCell = p => htl.html`<span style="color: ${
    font-variant-numeric: tabular-nums">${fmtP(p)}</span>`
 ```
 
+```{ojs}
+//| output: false
+import {fitPlot, truncate} from "./charts.js"
+```
+
 # Main Content
 
 ## Column   {height="50%"}
@@ -222,12 +227,14 @@ pCell = p => htl.html`<span style="color: ${
   const hi = d3.max(groupRows, d => d.or_upper > 0 ? d.or_upper : null) ?? 1;
   const xDomain = [Math.min(lo, 1) / 1.15, Math.max(hi, 1) * 1.15];
 
-  return Plot.plot({
-    height: Math.max(240, groupRows.length * 34 + 80),
-    marginLeft: 190,
+  // Fill the card, but keep rows readable; the card scrolls if they need more.
+  return fitPlot(Plot, (width, height) => ({
+    width,
+    height: Math.max(height, groupRows.length * 24 + 70),
+    // Names take up to 190px, but never more than ~40% of a narrow screen.
+    marginLeft: Math.min(190, width * 0.42),
     marginRight: 30,
     marginBottom: 45,
-    style: {fontSize: "13px"},
     x: {
       type: "log",
       label: "Odds Ratio (log scale)",
@@ -236,7 +243,11 @@ pCell = p => htl.html`<span style="color: ${
       ticks: 6,
       tickFormat: d => d3.format(".2f")(d)
     },
-    y: {label: null, domain: groupRows.map(d => d.group_name)},
+    y: {
+      label: null,
+      domain: groupRows.map(d => d.group_name),
+      tickFormat: s => truncate(s, Math.min(190, width * 0.42) - 12)
+    },
     color: {
       domain: sigDomain,
       range: sigRange,
@@ -296,7 +307,7 @@ pCell = p => htl.html`<span style="color: ${
         }}
       })
     ]
-  });
+  }));
 }
 ```
 

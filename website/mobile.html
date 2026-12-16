@@ -1,0 +1,19 @@
+<script>
+// Phones: collapse each page's filter toolbar behind a "Filters" button so the
+// data comes first. The button and the hiding are CSS-only below 576px
+// (custom.scss), so on larger screens nothing changes.
+(() => {
+  for (const toolbar of document.querySelectorAll(".toolbar")) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "filters-toggle btn btn-sm btn-outline-secondary";
+    button.setAttribute("aria-expanded", "false");
+    button.innerHTML = '<i class="bi bi-sliders"></i> Filters';
+    button.addEventListener("click", () => {
+      const open = toolbar.classList.toggle("filters-open");
+      button.setAttribute("aria-expanded", String(open));
+    });
+    toolbar.prepend(button);
+  }
+})();
+</script>

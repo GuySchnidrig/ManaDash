@@ -2,8 +2,116 @@
 $navbar-hl: #F1E6B2;
 
 /*-- scss:rules --*/
+// Quarto keeps an empty, hidden source-code block in every dashboard card, and
+// it still takes a share of the card's height. Drop it so outputs get it all.
+.card-body > .code-copy-outer-scaffold:has(> .cell-code.hidden) {
+  display: none;
+}
+
+// Charts drawn with fitPlot() (charts.js) fill their card and are drawn at its
+// exact size. The chart is absolutely positioned so it can never push the card
+// taller; if it needs more room than the card has, the box scrolls.
+.observablehq:has(> .fit-plot) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.fit-plot {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+
+  > * {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin: 0;
+  }
+}
+
 .navbar .nav-link:hover,
 .navbar .nav-link:focus {
   color: #F1E6B2 !important;
   background-color: transparent !important;
+}
+// "Filters" button that mobile.html adds to each toolbar; phones only.
+.filters-toggle {
+  display: none;
+}
+
+// ---- Phones (bslib stacks dashboard cards below 576px) ----------------------
+@media (max-width: 575.98px) {
+  // Cards grow to their content here, so charts can't fill them: fitPlot uses
+  // a fixed height (charts.js PHONE_HEIGHT) and the box grows with the chart.
+  .fit-plot {
+    height: auto;
+    flex: none;
+    overflow: visible;
+
+    > * {
+      position: static;
+    }
+  }
+
+  // Filters collapse behind the toggle. Cells holding page content (the deck
+  // viewer's stats) stay visible.
+  // Stack the toolbar so the button sits above whatever stays visible.
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .filters-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    align-self: flex-start;
+  }
+
+  .toolbar:not(.filters-open) > :not(.filters-toggle):not(:has(.stat-grid)) {
+    display: none !important;
+  }
+
+  // Inputs never wider than the screen; checkbox options wrap.
+  .toolbar {
+    form, input, select {
+      max-width: 100%;
+    }
+
+    form > div {
+      flex-wrap: wrap;
+    }
+  }
+
+  // Tables scroll sideways inside their card, with the name column pinned.
+  // The first column holds Inputs.table's row-selection checkboxes, which
+  // no page uses, so it is hidden to save width.
+  // Inputs.table forms carry e.g. "oi-3a86ea oi-3a86ea-table quarto-ojs-table-fixup".
+  form[class*="-table"] {
+    overflow-x: auto;
+
+    table {
+      font-size: 13px;
+    }
+
+    tr > :first-child {
+      display: none;
+    }
+
+    tr > :nth-child(2) {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background: var(--bs-card-bg, var(--bs-body-bg));
+    }
+
+    thead tr > :nth-child(2) {
+      z-index: 3;
+    }
+  }
 }

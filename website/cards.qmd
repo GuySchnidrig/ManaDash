@@ -208,6 +208,11 @@ rateCell = x => htl.html`<span style="color: ${
 }; font-weight: ${x > 0.55 || x < 0.45 ? 600 : 400}">${(x * 100).toFixed(1)}%</span>`
 ```
 
+```{ojs}
+//| output: false
+import {fitPlot} from "./charts.js"
+```
+
 # Main Content
 
 
@@ -216,10 +221,11 @@ rateCell = x => htl.html`<span style="color: ${
 
 ```{ojs}
 //| title: "Card Performance: Win Rate vs Games Played"
-Plot.plot({
+fitPlot(Plot, (width, height) => ({
+  width,
+  height,
   marginLeft: 70,
   marginBottom: 50,
-  style: {fontSize: "13px"},
   x: {label: "Games Played", grid: true, nice: true},
   y: {
     label: rateLabel,
@@ -233,7 +239,8 @@ Plot.plot({
     scheme: "RdYlGn",
     domain: yDomain,
     pivot: 0.5,
-    legend: true,
+    // The dot colours carry the same information; drop the legend when space is short.
+    legend: height >= 320,
     label: "Win Rate",
     tickFormat: ".0%"
   },
@@ -254,7 +261,7 @@ Plot.plot({
       tip: {format: {Card: true, x: ",.0f", y: ".1%", r: false, fill: false}}
     })
   ]
-})
+}))
 ```
 
 ## Row {height="35%"}

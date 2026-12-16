@@ -1,32 +1,13 @@
 # ManaDash
 
+## Run locally
 
-# Linux
-# install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Quarto](https://quarto.org/docs/get-started/).
 
-# install Quarto separately
-sudo apt update
-sudo apt install quarto
+```sh
+uv sync                                      # install Python deps
+uv run python -m src.backend.card_images     # fetch card metadata (once, for the deck viewer)
+uv run quarto preview website                # serve on localhost with live reload
+```
 
-# setup
-cd ManaDash
-uv sync
-source .venv/bin/activate
-cd website
-quarto preview
-
-
-# Windows
-# install uv (PowerShell)
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-
-# install Quarto
-$env:Path += ";$env:USERPROFILE\.local\bin"
-$env:Path += ";C:\Program Files\Quarto\bin"
-
-# setup
-uv sync
-.venv\Scripts\activate
-cd website
-quarto preview
+`uv run` uses the project's `.venv`, so no need to activate it.

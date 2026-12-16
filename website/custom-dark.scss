@@ -1,4 +1,34 @@
+/*-- scss:defaults --*/
+// Match the light theme (sandstone) navbar size; darkly uses 1rem / 2rem.
+$navbar-padding-y:   .5rem;
+$nav-link-padding-x: .9rem;
+
 /*-- scss:rules --*/
+// Observable Plot hard-codes fill="white" on tooltips but draws the text in the
+// page text colour, so in dark mode the names were white on white.
+svg[class^="plot-"] g[aria-label="tip"] {
+  fill: var(--bs-body-bg);
+}
+
+// Plot's own stylesheet paints every chart and colour legend white.
+svg[class^="plot-"] {
+  background: transparent;
+}
+
+// Quarto compiles darkly on Bootstrap's light-mode variables, so these stay
+// near-white (#f8f9fa / #e9ecef). Used by the stat boxes on cards/card_impact.
+:root {
+  --bs-tertiary-bg: rgba(255, 255, 255, 0.05);
+  --bs-secondary-bg: rgba(255, 255, 255, 0.1);
+}
+
+.navbar .nav-link {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 22px;
+  text-transform: uppercase;
+}
+
 .nav-tabs .nav-link {
   color: #ded8c8;
   background-color: transparent;
