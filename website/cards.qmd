@@ -50,12 +50,16 @@ if "game_win_rate" not in win.columns:
     win["game_win_rate"] = win["games_won"] / win["games_played"]
 win["season_id"] = win["season_id"].astype(str)
 
-# Play rate = drafts in which the card made a deck / drafts it was in the cube.
+# Play rate when opened = drafts in which the card made a deck / drafts_opened,
+# the expected number of drafts it was opened in (smaller drafts leave part of
+# the cube in the box). Older data has no drafts_opened; then it is per draft.
 play = get_data("card_mainboard_rate_per_season").copy()
 play["season_id"] = play["season_id"].astype(str)
+if "drafts_opened" not in play.columns:
+    play["drafts_opened"] = play["total_drafts_in_season"]
 
 card_stats = win[KEYS + ["card_name", "games_played", "games_won", "game_win_rate"]].merge(
-    play[KEYS + ["card_name", "drafts_with_card", "total_drafts_in_season", "mainboard_rate"]],
+    play[KEYS + ["card_name", "drafts_with_card", "total_drafts_in_season", "drafts_opened", "mainboard_rate"]],
     on=KEYS, how="outer", suffixes=("", "_play"),
 )
 card_stats["card_name"] = card_stats["card_name"].fillna(card_stats.pop("card_name_play"))
@@ -213,6 +217,13 @@ rateText = d => rateOf(d) != null ? `Win ${pct(rateOf(d))}`
   : d.game_win_rate != null ? `Win ${pct(d.game_win_rate)} (raw)`
   : "Never played"
 
+// "3 of 6 drafts, ~5 opened": the opened count is what the play rate divides by.
+playedText = d => {
+  const base = `${d.drafts_with_card} of ${d.total_drafts_in_season} drafts`;
+  return d.drafts_opened != null && Math.abs(d.drafts_opened - d.total_drafts_in_season) > 0.05
+    ? `${base}, ~${d3.format(".1~f")(d.drafts_opened)} opened` : base;
+}
+
 listCard = (rows, colour, empty) => rows.length === 0
   ? html`<p class="text-muted">${empty}</p>`
   : html`<div style="display: flex; flex-direction: column; gap: 6px;">
@@ -221,8 +232,8 @@ listCard = (rows, colour, empty) => rows.length === 0
                     border-left: 4px solid ${colour}; border-radius: 5px;">
           <div style="font-weight: 600;">${d.card_name}</div>
           <div style="font-size: 13px; opacity: 0.8;">
-            ${rateText(d)} · Played ${pct(d.mainboard_rate)}
-            (${d.drafts_with_card}/${d.total_drafts_in_season} drafts)
+            ${rateText(d)} · Played ${pct(d.mainboard_rate)} when opened
+            (${playedText(d)})
           </div>
         </div>`)}
     </div>`
@@ -249,7 +260,7 @@ plotted.length === 0
         height,
         marginLeft: 60,
         marginBottom: 45,
-        x: {label: "Play rate (drafts with card in a deck)", domain: [0, 1],
+        x: {label: "Play rate when opened", domain: [0, 1],
             tickFormat: ".0%", grid: true},
         y: {label: rateLabel, domain: [lo - pad, hi + pad], tickFormat: ".0%", grid: true},
         r: {range: [2, 10]},
@@ -271,7 +282,7 @@ plotted.length === 0
             strokeWidth: 0.5,
             channels: {
               Card: "card_name",
-              Played: d => `${d.drafts_with_card} of ${d.total_drafts_in_season} drafts`,
+              Played: playedText,
               Games: "games_played",
               "95% interval": d => useAdjusted && d.adj_lo != null
                 ? `${pct(d.adj_lo)} – ${pct(d.adj_hi)}` : "—",
@@ -359,7 +370,7 @@ Inputs.table(filtered, {
   header: {
     card_name: "Card Name",
     group_name: "Group",
-    mainboard_rate: "Play rate",
+    mainboard_rate: "Play rate (opened)",
     drafts_with_card: "Decks",
     games_played: "Games",
     game_win_rate: "Raw win rate",
