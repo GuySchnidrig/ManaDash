@@ -35,63 +35,64 @@ execute:
 
 import sys, os
 
+import numpy as np
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.getcwd(), "..")))
 from src.backend.backend_functions import *
 
 initialize_data()
 
-card_stats = get_data("card_game_winrate_per_season").copy()
+KEYS = ["season_id", "scryfallId"]
 
-# The Dash page assumed this column existed; derive it if the backend stops
-# providing it, so a schema change fails in Python rather than silently in OJS.
-if "game_win_rate" not in card_stats.columns:
-    card_stats["game_win_rate"] = card_stats["games_won"] / card_stats["games_played"]
+# --- Raw per-season stats: win rate + play rate --------------------------------
+win = get_data("card_game_winrate_per_season").copy()
+if "game_win_rate" not in win.columns:
+    win["game_win_rate"] = win["games_won"] / win["games_played"]
+win["season_id"] = win["season_id"].astype(str)
 
-card_stats["season_id"] = card_stats["season_id"].astype(str)
-card_stats = card_stats[
-    ["season_id", "card_name", "games_played", "games_won", "game_win_rate"]
-].sort_values("games_played", ascending=False)
+# Play rate = drafts in which the card made a deck / drafts it was in the cube.
+play = get_data("card_mainboard_rate_per_season").copy()
+play["season_id"] = play["season_id"].astype(str)
 
-
-# --- model_stats: adjusted win rates from the GLMs ---------------------------
-# ManaCore card_impact_analysis.py, fit once over all seasons:
-#   v0: win ~ has_card + elo_diff               (player strength)
-#   v1: win ~ has_card + elo_diff + archetype   (+ archetype)
-# Win rate = overall game win rate + <v>_win_rate_lift_prob, the card's average
-# lift over every real game (each game predicted with and without the card,
-# keeping its actual archetype and elo_diff).
-MODELS = ["v0", "v1"]
+card_stats = win[KEYS + ["card_name", "games_played", "games_won", "game_win_rate"]].merge(
+    play[KEYS + ["card_name", "drafts_with_card", "total_drafts_in_season", "mainboard_rate"]],
+    on=KEYS, how="outer", suffixes=("", "_play"),
+)
+card_stats["card_name"] = card_stats["card_name"].fillna(card_stats.pop("card_name_play"))
+card_stats["games_played"] = card_stats["games_played"].fillna(0)
+# No games means no win rate, not a 0% win rate.
+card_stats.loc[card_stats["games_played"] == 0, "game_win_rate"] = np.nan
 
 archetype_games = get_data("archetype_game_winrate")
 archetype_games = archetype_games[archetype_games["season_id"].astype(str) == "Season-All"]
-overall_win_rate = archetype_games["games_won"].sum() / archetype_games["games_played"].sum()
+overall_win_rate = float(archetype_games["games_won"].sum() / archetype_games["games_played"].sum())
 
-# Games come from the raw Season-All stats so both views count the same games;
-# fall back to the model's own sample size where a card has no raw row. Joined on
-# the Scryfall id because some names appear twice (different printings).
-raw = get_data("card_game_winrate_per_season")
-raw_all = raw[raw["season_id"].astype(str) == "Season-All"]
-
+# --- Adjusted win rate (Season-All only) ----------------------------------------
+# ManaCore's shrunk estimate: the v2 model (player Elo, own and opponent
+# archetype) pulled towards the card's group average, so cards with few decks
+# are not ranked on noise. It is fit over all seasons, so it only exists for
+# Season-All. Optional, so the page still builds with older ManaCore outputs.
 glm = get_data("output_glm_only")
-frames = []
-for v in MODELS:
-    part = glm[glm[f"{v}_win_rate_lift_prob"].notna()].copy()
-    part["game_win_rate"] = overall_win_rate + part[f"{v}_win_rate_lift_prob"]
-    part = part[part["game_win_rate"].between(0, 1)]
-    part["model"] = v
-    frames.append(part[["model", "card_id", "card_name", "n_games", "game_win_rate"]])
+has_adjusted = glm is not None and "shrunk_lift_pct" in glm.columns
+if has_adjusted:
+    expit = lambda x: 1 / (1 + np.exp(-x))
+    adj = glm[["card_id", "shrunk_lift_pct", "shrunk_or_lower", "shrunk_or_upper", "group_name"]].rename(
+        columns={"card_id": "scryfallId"}
+    )
+    adj["adj_win_rate"] = overall_win_rate + adj["shrunk_lift_pct"] / 100
+    # Interval converted from the odds-ratio scale at a 50% baseline, like the lift.
+    adj["adj_lo"] = overall_win_rate + expit(np.log(adj["shrunk_or_lower"])) - 0.5
+    adj["adj_hi"] = overall_win_rate + expit(np.log(adj["shrunk_or_upper"])) - 0.5
+    adj["season_id"] = "Season-All"
+    card_stats = card_stats.merge(
+        adj[KEYS + ["adj_win_rate", "adj_lo", "adj_hi", "group_name"]], on=KEYS, how="left"
+    )
+else:
+    for col in ("adj_win_rate", "adj_lo", "adj_hi", "group_name"):
+        card_stats[col] = np.nan
 
-model_stats = pd.concat(frames, ignore_index=True).merge(
-    raw_all[["scryfallId", "games_played", "games_won"]],
-    left_on="card_id", right_on="scryfallId", how="left"
-)
-model_stats["games_played"] = model_stats["games_played"].fillna(model_stats["n_games"])
-model_stats["season_id"] = "Season-All"
-model_stats = model_stats[
-    ["model", "season_id", "card_name", "games_played", "games_won", "game_win_rate"]
-]
-model_stats = model_stats.astype(object).where(pd.notna(model_stats), None)
-# ---------------------------------------------------------------------------
+card_stats = card_stats.sort_values("games_played", ascending=False)
+card_stats = card_stats.astype(object).where(pd.notna(card_stats), None)
 
 # Current cube = the newest cube_mainboard snapshot. Matched by name so a
 # different printing of the same card still counts as in the cube.
@@ -102,7 +103,7 @@ current_cube = sorted(
 )
 
 # 'Season-All' is a precomputed aggregate row in the source data; pin it first.
-seasons = sorted(card_stats["season_id"].unique())
+seasons = sorted(card_stats["season_id"].dropna().unique())
 if "Season-All" in seasons:
     seasons.remove("Season-All")
     seasons.insert(0, "Season-All")
@@ -112,20 +113,17 @@ ojs_define(
     # NB: do not name this `cards` -- that shadows the OJS stdlib `cards`
     # reactive that Quarto uses to autosize Plot.plot() calls in dashboards.
     card_stats=card_stats,
-    model_stats=model_stats,
-    model_labels={"v0": "Player strength (v0)",
-                  "v1": "Player strength + archetype (v1)"},
+    overall_win_rate=overall_win_rate,
+    has_adjusted=bool(has_adjusted),
     current_cube=current_cube,
 )
 ```
 
 ```{ojs}
 //| panel: input
-// The model is pooled over all seasons, so the season is pinned while it's on.
 viewof season = Inputs.select(seasons, {
   label: "Season",
-  value: seasons[0],
-  disabled: useModel
+  value: seasons[0]
 })
 
 viewof cardSearch = Inputs.text({
@@ -144,165 +142,244 @@ viewof minGames = Inputs.number([0, Infinity], {
   value: 10,
   step: 1
 })
-
-// Two checkboxes that behave like radio buttons which can also both be off:
-// ticking one clears the other. Nothing ticked = raw win rate. The listener runs
-// in the capture phase, before Inputs.checkbox recomputes its value.
-viewof modelPick = {
-  const input = Inputs.checkbox(Object.keys(model_labels), {
-    label: "Adjust for",
-    value: ["v0"],
-    format: k => model_labels[k]
-  });
-  input.addEventListener("input", event => {
-    if (!event.target.checked) return;
-    for (const box of input.querySelectorAll("input[type=checkbox]")) {
-      if (box !== event.target) box.checked = false;
-    }
-  }, true);
-  return input;
-}
 ```
 
 ```{ojs}
 //| output: false
-cardsData = transpose(card_stats)
-modelData = transpose(model_stats)
+statsData = transpose(card_stats)
 cubeSet = new Set(current_cube)
 
-modelKey = modelPick[0] ?? null
-useModel = modelKey !== null
-rateLabel = useModel ? `Win Rate (adjusted, ${modelKey})` : "Game Win Rate"
+// Season-All shows the adjusted (shrunk) win rate; a single season shows the
+// raw rate, since the model is pooled over all seasons.
+useAdjusted = has_adjusted && season === "Season-All"
+rateOf = d => useAdjusted ? d.adj_win_rate : d.game_win_rate
+rateLabel = useAdjusted ? "Adjusted win rate" : "Game win rate (raw)"
 
-// The number input yields null when cleared; treat that as no minimum.
-filtered = {
+// Season, cube and search filters. The cut list uses this directly, so cards
+// that were never played (0 games) can still show up there.
+base = {
   const query = (cardSearch ?? "").trim().toLowerCase();
-  const floor = minGames ?? 0;
-  return (useModel ? modelData : cardsData).filter(d =>
-    (useModel ? d.model === modelKey : d.season_id === season) &&
+  return statsData.filter(d =>
+    d.season_id === season &&
     (!inCubeOnly || cubeSet.has(d.card_name)) &&
-    d.games_played >= floor &&
     (query === "" || String(d.card_name).toLowerCase().includes(query))
   );
 }
 
-avgWinRate = filtered.length ? d3.mean(filtered, d => d.game_win_rate) : 0
-totalGames = d3.sum(filtered, d => d.games_played)
-highPerformers = filtered.filter(d => d.game_win_rate > 0.55).length
+// The number input yields null when cleared; treat that as no minimum.
+filtered = base.filter(d => (d.games_played ?? 0) >= (minGames ?? 0))
 
-// Mirrors the Plotly version: pad the observed range by 5pp, clamped to [0, 1].
-yDomain = filtered.length
-  ? [Math.max(0, d3.min(filtered, d => d.game_win_rate) - 0.05),
-     Math.min(1, d3.max(filtered, d => d.game_win_rate) + 0.05)]
-  : [0, 1]
+plotted = filtered.filter(d => rateOf(d) != null && d.mainboard_rate != null)
+medianPlay = plotted.length ? d3.median(plotted, d => d.mainboard_rate) : 0.5
 
-// 100+ games is a stricter bar than the toolbar filter, so the leaderboard
-// never shows a 100% card that was played twice.
-topCards = filtered
-  .filter(d => d.games_played >= 100)
-  .sort((a, b) => d3.descending(a.game_win_rate, b.game_win_rate))
-  .slice(0, 5)
+quadDomain = ["Staples", "Underrated", "Overrated", "Cut candidates"]
+quadRange = ["var(--bs-success)", "var(--bs-info)", "var(--bs-warning)", "var(--bs-danger)"]
+quadrantOf = d => {
+  const good = rateOf(d) >= overall_win_rate;
+  const popular = d.mainboard_rate >= medianPlay;
+  return good ? (popular ? "Staples" : "Underrated") : (popular ? "Overrated" : "Cut candidates");
+}
 
-rateCell = x => htl.html`<span style="color: ${
-  x > 0.55 ? "var(--bs-success)" : x < 0.45 ? "var(--bs-danger)" : "inherit"
-}; font-weight: ${x > 0.55 || x < 0.45 ? 600 : 400}">${(x * 100).toFixed(1)}%</span>`
-```
+// Half-width of the range a 50% card lands in by luck alone (95%, binomial).
+luck = n => 1.96 * Math.sqrt(0.25 / n)
 
-```{ojs}
-//| output: false
-import {fitPlot} from "./charts.js"
-```
+// Underrated: good results, rarely played. Ranked by the adjusted rate, or for
+// a single season by how far the raw rate is beyond luck (a z-score).
+scoreOf = d => useAdjusted
+  ? d.adj_win_rate
+  : (d.game_win_rate - overall_win_rate) / (luck(d.games_played) / 1.96)
+underrated = plotted
+  .filter(d => quadrantOf(d) === "Underrated")
+  .sort((a, b) => d3.descending(scoreOf(a), scoreOf(b)))
+  .slice(0, 6)
 
-# Main Content
+// Cut candidates: rarely played and not winning (or never played at all).
+cutList = base
+  .filter(d => d.mainboard_rate != null && d.mainboard_rate < medianPlay &&
+               !(rateOf(d) >= overall_win_rate))
+  .sort((a, b) => d3.ascending(a.mainboard_rate, b.mainboard_rate) ||
+                  d3.ascending(rateOf(a) ?? -1, rateOf(b) ?? -1))
+  .slice(0, 6)
 
+pct = x => `${(x * 100).toFixed(1)}%`
+rateCell = x => x == null
+  ? htl.html`<span style="opacity: 0.5;">—</span>`
+  : htl.html`<span style="color: ${
+      x > 0.55 ? "var(--bs-success)" : x < 0.45 ? "var(--bs-danger)" : "inherit"
+    }; font-weight: ${x > 0.55 || x < 0.45 ? 600 : 400}">${pct(x)}</span>`
 
+// What to show as a card's win rate in the lists.
+rateText = d => rateOf(d) != null ? `Win ${pct(rateOf(d))}`
+  : d.game_win_rate != null ? `Win ${pct(d.game_win_rate)} (raw)`
+  : "Never played"
 
-## Row {height="50%"}
-
-```{ojs}
-//| title: "Card Performance: Win Rate vs Games Played"
-fitPlot(Plot, (width, height) => ({
-  width,
-  height,
-  marginLeft: 70,
-  marginBottom: 50,
-  x: {label: "Games Played", grid: true, nice: true},
-  y: {
-    label: rateLabel,
-    labelArrow: "none",
-    domain: yDomain,
-    tickFormat: ".0%",
-    grid: true
-  },
-  color: {
-     type: "linear",
-    scheme: "RdYlGn",
-    domain: yDomain,
-    pivot: 0.5,
-    // The dot colours carry the same information; drop the legend when space is short.
-    legend: height >= 320,
-    label: "Win Rate",
-    tickFormat: ".0%"
-  },
-  r: {range: [3, 16]},
-  marks: [
-    Plot.ruleY([0.5], {
-      stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6
-    }),
-    Plot.dot(filtered, {
-      x: "games_played",
-      y: "game_win_rate",
-      r: "games_played",
-      fill: "game_win_rate",
-      stroke: "white",
-      strokeWidth: 0.75,
-      fillOpacity: 0.8,
-      channels: {Card: "card_name"},
-      tip: {format: {Card: true, x: ",.0f", y: ".1%", r: false, fill: false}}
-    })
-  ]
-}))
-```
-
-## Row {height="35%"}
-
-```{ojs}
-//| title: "Top Performing Cards (100+ Games)"
-topCards.length === 0
-  ? html`<p class="text-muted">No cards with sufficient games played.</p>`
-  : html`<div style="display: flex; flex-direction: column; gap: 8px;">
-      ${topCards.map(d => html`
-        <div style="padding: 10px 14px;
-                    background: var(--bs-tertiary-bg);
-                    border-left: 4px solid var(--bs-success);
-                    border-radius: 5px;">
-          <div style="font-weight: 600; margin-bottom: 2px;">${d.card_name}</div>
-          <div>
-            <span style="font-size: 22px; font-weight: 700; color: var(--bs-success);">
-              ${(d.game_win_rate * 100).toFixed(1)}%
-            </span>
-            <span style="font-size: 13px; opacity: 0.7;"> (${d.games_played} games)</span>
+listCard = (rows, colour, empty) => rows.length === 0
+  ? html`<p class="text-muted">${empty}</p>`
+  : html`<div style="display: flex; flex-direction: column; gap: 6px;">
+      ${rows.map(d => html`
+        <div style="padding: 6px 12px; background: var(--bs-tertiary-bg);
+                    border-left: 4px solid ${colour}; border-radius: 5px;">
+          <div style="font-weight: 600;">${d.card_name}</div>
+          <div style="font-size: 13px; opacity: 0.8;">
+            ${rateText(d)} · Played ${pct(d.mainboard_rate)}
+            (${d.drafts_with_card}/${d.total_drafts_in_season} drafts)
           </div>
         </div>`)}
     </div>`
 ```
 
 ```{ojs}
+//| output: false
+import {fitPlot, truncate} from "./charts.js"
+```
+
+# Main Content
+
+## Row {height="55%"}
+
+```{ojs}
+//| title: "Play Rate vs Win Rate (Season-All: adjusted · single season: raw)"
+plotted.length === 0
+  ? html`<p class="text-muted">No cards match the current filters.</p>`
+  : fitPlot(Plot, (width, height) => {
+      const lo = d3.min(plotted, rateOf), hi = d3.max(plotted, rateOf);
+      const pad = (hi - lo) * 0.08 || 0.02;
+      return {
+        width,
+        height,
+        marginLeft: 60,
+        marginBottom: 45,
+        x: {label: "Play rate (drafts with card in a deck)", domain: [0, 1],
+            tickFormat: ".0%", grid: true},
+        y: {label: rateLabel, domain: [lo - pad, hi + pad], tickFormat: ".0%", grid: true},
+        r: {range: [2, 10]},
+        color: {domain: quadDomain, range: quadRange, legend: true, label: null},
+        marks: [
+          Plot.ruleY([overall_win_rate], {stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6}),
+          Plot.ruleX([medianPlay], {stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6}),
+          Plot.text(["Underrated"], {frameAnchor: "top-left", dx: 6, dy: 4, fillOpacity: 0.5}),
+          Plot.text(["Staples"], {frameAnchor: "top-right", dx: -6, dy: 4, fillOpacity: 0.5}),
+          Plot.text(["Cut candidates"], {frameAnchor: "bottom-left", dx: 6, dy: -4, fillOpacity: 0.5}),
+          Plot.text(["Overrated"], {frameAnchor: "bottom-right", dx: -6, dy: -4, fillOpacity: 0.5}),
+          Plot.dot(plotted, {
+            x: "mainboard_rate",
+            y: rateOf,
+            r: "games_played",
+            fill: quadrantOf,
+            fillOpacity: 0.75,
+            stroke: "var(--bs-body-bg)",
+            strokeWidth: 0.5,
+            channels: {
+              Card: "card_name",
+              Played: d => `${d.drafts_with_card} of ${d.total_drafts_in_season} drafts`,
+              Games: "games_played",
+              "95% interval": d => useAdjusted && d.adj_lo != null
+                ? `${pct(d.adj_lo)} – ${pct(d.adj_hi)}` : "—",
+              "Raw win rate": d => d.game_win_rate == null ? "—" : pct(d.game_win_rate)
+            },
+            tip: {format: {x: ".0%", y: ".1%", r: false, fill: false}}
+          })
+        ]
+      };
+    })
+```
+
+```{ojs}
+//| title: "Raw Win Rate vs Games, with the Range Expected from Luck (95%)"
+{
+  const rows = filtered.filter(d => d.game_win_rate != null && d.games_played > 0);
+  if (rows.length === 0) return html`<p class="text-muted">No cards match the current filters.</p>`;
+
+  // Band: where a card with a true 50% win rate lands 95% of the time.
+  const nMin = Math.max(1, d3.min(rows, d => d.games_played));
+  const nMax = d3.max(rows, d => d.games_played);
+  const band = d3.range(0, 101).map(i => {
+    const n = nMin * Math.pow(nMax / nMin, i / 100);
+    return {n, lo: Math.max(0, overall_win_rate - luck(n)), hi: Math.min(1, overall_win_rate + luck(n))};
+  });
+  const beyond = d => Math.abs(d.game_win_rate - overall_win_rate) > luck(d.games_played)
+    ? "Beyond luck" : "Within luck";
+
+  return fitPlot(Plot, (width, height) => ({
+    width,
+    height,
+    marginLeft: 60,
+    marginBottom: 45,
+    x: {label: "Games played", grid: true, nice: true},
+    y: {label: "Game win rate (raw)", tickFormat: ".0%", grid: true,
+        domain: [d3.min(rows, d => d.game_win_rate) - 0.03, d3.max(rows, d => d.game_win_rate) + 0.03]},
+    r: {range: [2, 8]},
+    color: {domain: ["Beyond luck", "Within luck"],
+            range: ["var(--bs-primary)", "var(--bs-secondary)"], legend: true, label: null},
+    marks: [
+      Plot.areaY(band, {x: "n", y1: "lo", y2: "hi", fill: "var(--bs-secondary)", fillOpacity: 0.15}),
+      Plot.ruleY([overall_win_rate], {stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6}),
+      Plot.dot(rows, {
+        x: "games_played",
+        y: "game_win_rate",
+        r: "games_played",
+        fill: beyond,
+        fillOpacity: 0.7,
+        stroke: "var(--bs-body-bg)",
+        strokeWidth: 0.5,
+        channels: {Card: "card_name"},
+        tip: {format: {Card: true, x: ",.0f", y: ".1%", r: false, fill: false}}
+      })
+    ]
+  }));
+}
+```
+
+## Row {height="45%"}
+
+### Column {width="25%"}
+
+```{ojs}
+//| title: "Underrated: winning, rarely played"
+listCard(underrated, "var(--bs-info)", "No underrated cards in the current selection.")
+```
+
+### Column {width="25%"}
+
+```{ojs}
+//| title: "Cut Candidates: rarely played, not winning"
+listCard(cutList, "var(--bs-danger)", "No cut candidates in the current selection.")
+```
+
+### Column {width="50%"}
+
+```{ojs}
 //| title: "Detailed Card Statistics"
 Inputs.table(filtered, {
-  // Model rates are pooled over all seasons, so the Season column adds nothing.
-  columns: [...(useModel ? [] : ["season_id"]),
-            "card_name", "games_won", "games_played", "game_win_rate"],
+  columns: [
+    "card_name", ...(useAdjusted ? ["group_name"] : []),
+    "mainboard_rate", "drafts_with_card", "games_played", "game_win_rate",
+    ...(useAdjusted ? ["adj_win_rate", "adj_lo", "adj_hi"] : [])
+  ],
   header: {
-    season_id: "Season",
     card_name: "Card Name",
-    games_won: "Games Won",
-    games_played: "Games Played",
-    game_win_rate: useModel ? `Win Rate (${modelKey})` : "Game Win Rate"
+    group_name: "Group",
+    mainboard_rate: "Play rate",
+    drafts_with_card: "Decks",
+    games_played: "Games",
+    game_win_rate: "Raw win rate",
+    adj_win_rate: "Adjusted",
+    adj_lo: "95% low",
+    adj_hi: "95% high"
   },
-  format: {game_win_rate: rateCell, games_won: x => x == null ? "—" : x},
-  align: {games_won: "right", games_played: "right", game_win_rate: "right"},
-  sort: "game_win_rate",
+  format: {
+    group_name: x => x ?? "—",
+    mainboard_rate: x => x == null ? "—" : `${Math.round(x * 100)}%`,
+    game_win_rate: rateCell,
+    adj_win_rate: rateCell,
+    adj_lo: x => x == null ? "—" : pct(x),
+    adj_hi: x => x == null ? "—" : pct(x)
+  },
+  align: {
+    mainboard_rate: "right", drafts_with_card: "right", games_played: "right",
+    game_win_rate: "right", adj_win_rate: "right", adj_lo: "right", adj_hi: "right"
+  },
+  sort: useAdjusted ? "adj_win_rate" : "game_win_rate",
   reverse: true,
   rows: 20,
   layout: "auto"

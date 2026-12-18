@@ -61,7 +61,6 @@ METRICS = [
     "coef", "se", "z", "p", "or", "or_lower", "or_upper", "aic", "separation",
     "win_rate_lift_prob", "win_rate_lift_mean_prob",
     "win_rate_lift_pct", "win_rate_lift_mean_pct",
-    "win_rate_lift_std", "win_rate_lift_mean_std",
     "p_adj", "significant_raw", "significant_fdr",
 ]
 
@@ -81,6 +80,20 @@ for model in MODELS:
     part.insert(0, "model", model)
     frames.append(part)
 
+# Joint model: all groups in one regression, input = number of group cards in
+# the deck, controls include colour count. The effect is per extra card.
+# Optional, so the page still builds with older ManaCore outputs.
+JOINT_PATH = os.path.join(DATA_DIR, "output_group_joint.csv")
+if os.path.exists(JOINT_PATH):
+    joint = pd.read_csv(JOINT_PATH).rename(
+        columns={"win_rate_lift_per_card_pct": "win_rate_lift_pct"}
+    )
+    joint.insert(0, "model", "joint")
+    joint["separation"] = False
+    frames.insert(0, joint)
+    MODELS = ["joint"] + MODELS
+    MODEL_LABELS["joint"] = "Joint, per extra card (recommended)"
+
 group_stats = pd.concat(frames, ignore_index=True)
 
 for col in ["separation", "significant_raw", "significant_fdr"]:
@@ -90,12 +103,17 @@ group_stats = group_stats.sort_values(
     ["model", "or"], ascending=[True, False]
 ).reset_index(drop=True)
 
+# NaN is not valid JSON (joint rows have no AIC or OR CV); send nulls instead.
+group_stats = group_stats.astype(object).where(pd.notna(group_stats), None)
+
 models = [MODEL_LABELS[m] for m in MODELS]
 model_lookup = {MODEL_LABELS[m]: m for m in MODELS}
 
 ojs_define(
     models=models,
     model_lookup=model_lookup,
+    # Joint model when available, otherwise the fullest per-group model as before.
+    default_model=MODEL_LABELS["joint"] if "joint" in MODELS else models[-1],
     # NB: do not name this `cards` -- that shadows the OJS stdlib `cards`
     # reactive that Quarto uses to autosize Plot.plot() calls in dashboards.
     group_stats=group_stats,
@@ -106,7 +124,7 @@ ojs_define(
 //| panel: input
 viewof modelLabel = Inputs.select(models, {
   label: "Model",
-  value: models[models.length - 1]
+  value: default_model
 })
 
 viewof groupSearch = Inputs.text({
@@ -135,6 +153,12 @@ groupsData = transpose(group_stats)
 ```{ojs}
 //| output: false
 modelId = model_lookup[modelLabel]
+```
+
+```{ojs}
+//| output: false
+isJoint = modelId === "joint"
+liftLabel = isJoint ? "Lift per extra card" : "Win rate lift"
 ```
 
 ```{ojs}
@@ -186,6 +210,8 @@ topGroups = groupRows
 fmtOR = d3.format(".3f")
 fmtPP = d3.format("+.2f")
 fmtP  = p => p < 0.001 ? d3.format(".2e")(p) : d3.format(".3f")(p)
+// d3.format turns null into "0.0"; show a dash for missing values instead.
+orNull = fmt => x => x == null ? "—" : fmt(x)
 ```
 
 ```{ojs}
@@ -214,9 +240,7 @@ import {fitPlot, truncate} from "./charts.js"
 
 
 ```{ojs}
-//| title: "Group Effect on Game Win: Odds Ratio (95% CI)"
-
-//| title: "Group Effect on Game Win: Odds Ratio (95% CI)"
+//| title: "Group Effect on Game Win: Odds Ratio (95% CI; joint model = per extra card)"
 
 {
   if (groupRows.length === 0)
@@ -295,13 +319,13 @@ import {fitPlot, truncate} from "./charts.js"
           Group: "group_name",
           Games: "n_games_with_group",
           "95% CI": d => `${fmtOR(d.or_lower)} – ${fmtOR(d.or_upper)}`,
-          "Win rate lift": d => `${fmtPP(d.win_rate_lift_pct)} pp`,
+          [liftLabel]: d => `${fmtPP(d.win_rate_lift_pct)} pp`,
           "p (raw)": d => fmtP(d.p),
           "p (FDR)": d => fmtP(d.p_adj),
-          AIC: d => d3.format(".1f")(d.aic)
+          AIC: d => orNull(d3.format(".1f"))(d.aic)
         },
         tip: {format: {
-          Group: true, Games: ",.0f", "95% CI": true, "Win rate lift": true,
+          Group: true, Games: ",.0f", "95% CI": true, [liftLabel]: true,
           "p (raw)": true, "p (FDR)": true, AIC: true,
           x: false, y: false, fill: false, r: false
         }}
@@ -315,36 +339,42 @@ import {fitPlot, truncate} from "./charts.js"
 ```{ojs}
 //| title: "Detailed Group Statistics"
 Inputs.table(groupRows, {
-  columns: [
-    "group_name", "n_games_with_group", "or", "or_lower", "or_upper",
-    "win_rate_lift_pct", "p", "p_adj", "aic", "or_cv"
-  ],
+  columns: isJoint
+    ? ["group_name", "n_games_with_group", "mean_count_when_present", "or",
+       "or_lower", "or_upper", "win_rate_lift_pct", "p", "p_adj",
+       "or_without_colour_control"]
+    : ["group_name", "n_games_with_group", "or", "or_lower", "or_upper",
+       "win_rate_lift_pct", "p", "p_adj", "aic", "or_cv"],
   header: {
     group_name: "Group",
     n_games_with_group: "Games",
-    or: "OR",
+    mean_count_when_present: "Avg cards in deck",
+    or: isJoint ? "OR per card" : "OR",
     or_lower: "CI low",
     or_upper: "CI high",
-    win_rate_lift_pct: "Win Rate Lift",
+    win_rate_lift_pct: liftLabel,
     p: "p",
     p_adj: "p (FDR)",
     aic: "AIC",
-    or_cv: "OR CV"
+    or_cv: "OR CV",
+    or_without_colour_control: "OR w/o colour control"
   },
   format: {
+    mean_count_when_present: orNull(d3.format(".1f")),
     or: orCell,
     or_lower: fmtOR,
     or_upper: fmtOR,
     win_rate_lift_pct: liftCell,
     p: pCell,
     p_adj: pCell,
-    aic: d3.format(".1f"),
-    or_cv: d3.format(".3f")
+    aic: orNull(d3.format(".1f")),
+    or_cv: orNull(d3.format(".3f")),
+    or_without_colour_control: orNull(fmtOR)
   },
   align: {
-    n_games_with_group: "right", or: "right", or_lower: "right",
-    or_upper: "right", win_rate_lift_pct: "right", p: "right",
-    p_adj: "right", aic: "right", or_cv: "right"
+    n_games_with_group: "right", mean_count_when_present: "right", or: "right",
+    or_lower: "right", or_upper: "right", win_rate_lift_pct: "right", p: "right",
+    p_adj: "right", aic: "right", or_cv: "right", or_without_colour_control: "right"
   },
   rows: 20,
   layout: "auto"

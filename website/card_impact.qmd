@@ -72,16 +72,19 @@ METRIC_MAP = {
     "significant_fdr": "sig_fdr",
     "win_rate_lift_pct": "lift_pct",
     "win_rate_lift_mean_pct": "lift_mean_pct",
-    "win_rate_lift_std": "lift_std",
-    "win_rate_lift_mean_std": "lift_mean_std",
 }
 
-SHARED = ["card_id", "card_name", "n_games", "confidence", "or_mean", "or_cv"]
+# n_decks and group_name are newer ManaCore outputs; tolerate older CSVs.
+for col in ("n_decks", "group_name"):
+    if col not in raw.columns:
+        raw[col] = np.nan
 
-MODELS = ["v0", "v1", "v2"]
+SHARED = ["card_id", "card_name", "n_games", "n_decks", "group_name", "or_mean", "or_cv"]
+
+GLM_MODELS = ["v0", "v1", "v2"]
 
 frames = []
-for v in MODELS:
+for v in GLM_MODELS:
     rename = {f"{v}_{src}": dst for src, dst in METRIC_MAP.items()}
     missing = [c for c in rename if c not in raw.columns]
     if missing:
@@ -90,11 +93,32 @@ for v in MODELS:
     part.insert(0, "model", v)
     frames.append(part)
 
+# Shrunk estimate: v2 pulled towards the card's group average (ManaCore does the
+# maths). It has an interval but no p-value, so "significant" here means the
+# 95% interval excludes an odds ratio of 1.
+HAS_SHRUNK = "shrunk_coef" in raw.columns
+if HAS_SHRUNK:
+    shrunk = raw[SHARED + [
+        "shrunk_coef", "shrunk_se", "shrunk_or", "shrunk_or_lower", "shrunk_or_upper",
+        "shrunk_lift_pct", "shrinkage_weight", "v2_win_rate_lift_pct",
+    ]].rename(columns={
+        "shrunk_coef": "coef", "shrunk_se": "se", "shrunk_or": "odds_ratio",
+        "shrunk_or_lower": "ci_lower", "shrunk_or_upper": "ci_upper",
+        "shrunk_lift_pct": "lift_pct", "v2_win_rate_lift_pct": "raw_lift_pct",
+    })
+    shrunk.insert(0, "model", "shrunk")
+    shrunk["sig_raw"] = (shrunk["ci_lower"] > 1) | (shrunk["ci_upper"] < 1)
+    shrunk["sig_fdr"] = False
+    shrunk["separation"] = False
+    frames.insert(0, shrunk)
+
+MODELS = (["shrunk"] if HAS_SHRUNK else []) + GLM_MODELS
+
 glm = pd.concat(frames, ignore_index=True)
 
 # Per-card best model by AIC, computed here because the CSV stores best_aic as a
 # value rather than a label.
-aic_wide = raw.set_index("card_id")[[f"{v}_aic" for v in MODELS]]
+aic_wide = raw.set_index("card_id")[[f"{v}_aic" for v in GLM_MODELS]]
 best_model = aic_wide.idxmin(axis=1).str.replace("_aic", "", regex=False)
 glm["best_model"] = glm["card_id"].map(best_model)
 glm["is_best"] = glm["model"] == glm["best_model"]
@@ -115,6 +139,7 @@ for col in ("separation", "sig_raw", "sig_fdr", "is_best"):
 glm = glm.astype(object).where(pd.notna(glm), None)
 
 model_labels = {
+    "shrunk": "Shrunk v2 (recommended)",
     "v0": "v0 - base",
     "v1": "v1 - + covariates",
     "v2": "v2 - full",
@@ -123,6 +148,7 @@ model_labels = {
 ojs_define(
     models=MODELS,
     model_labels=model_labels,
+    default_model="shrunk" if HAS_SHRUNK else "v1",
     n_cards=int(raw["card_name"].nunique()),
     # NB: do not name this `cards` -- that shadows the OJS stdlib `cards`
     # reactive that Quarto uses to autosize Plot.plot() calls in dashboards.
@@ -136,7 +162,7 @@ ojs_define(
 //| panel: input
 viewof modelVersion = Inputs.select(models, {
   label: "Model",
-  value: "v1",
+  value: default_model,
   format: m => model_labels[m] ?? m
 })
 
@@ -146,15 +172,13 @@ viewof minGames = Inputs.number([0, Infinity], {
   step: 1
 })
 
-viewof sigFilter = Inputs.select(["All", "p < 0.05", "FDR significant"], {
-  label: "Significance",
-  value: "All"
-})
-
-viewof hideSeparated = Inputs.toggle({
-  label: "Hide separated fits",
-  value: true
-})
+// The shrunk estimate has an interval but no p-value, so its options differ.
+viewof sigFilter = Inputs.select(
+  modelVersion === "shrunk"
+    ? ["All", "95% interval excludes 1"]
+    : ["All", "p < 0.05", "FDR significant"],
+  {label: "Significance", value: "All"}
+)
 
 viewof cardSearch = Inputs.text({
   label: "Search Card",
@@ -174,13 +198,24 @@ filtered = {
   return glmData.filter(d =>
     d.model === modelVersion &&
     d.n_games >= floor &&
-    (!hideSeparated || !d.separation) &&
     (sigFilter === "All" ||
-     (sigFilter === "p < 0.05" && d.sig_raw) ||
-     (sigFilter === "FDR significant" && d.sig_fdr)) &&
+     (sigFilter === "FDR significant" ? d.sig_fdr : d.sig_raw)) &&
     (query === "" || String(d.card_name).toLowerCase().includes(query))
   );
 }
+
+isShrunk = modelVersion === "shrunk"
+
+// sig_raw means "p < 0.05" for the GLMs and "interval excludes 1" for shrunk.
+sigOf = d => d.sig_fdr ? "FDR significant"
+  : d.sig_raw ? (isShrunk ? "95% interval excludes 1" : "p < 0.05")
+  : "Not significant"
+sigDomain = isShrunk
+  ? ["95% interval excludes 1", "Not significant"]
+  : ["FDR significant", "p < 0.05", "Not significant"]
+sigRange = isShrunk
+  ? ["var(--bs-success)", "var(--bs-secondary)"]
+  : ["var(--bs-success)", "var(--bs-warning)", "var(--bs-secondary)"]
 
 // Log axis cannot render a zero or negative bound, and a separated fit can push
 // the upper bound into the thousands. Clamp for display only.
@@ -200,9 +235,15 @@ forestData = estimable
   }))
   .sort((a, b) => d3.descending(a.coef, b.coef))
 
+// Fit the axis to the intervals shown (shrunk intervals are narrow, GLM ones wide).
+forestDomain = forestData.length
+  ? [Math.min(d3.min(forestData, d => d.lo), 1) / 1.08,
+     Math.max(d3.max(forestData, d => d.hi), 1) * 1.08]
+  : [0.5, 2]
+
 nSigRaw = filtered.filter(d => d.sig_raw).length
 nSigFdr = filtered.filter(d => d.sig_fdr).length
-nSeparated = glmData.filter(d => d.model === modelVersion && d.separation).length
+medianDecks = d3.median(filtered, d => d.n_decks)
 medianLift = estimable.length ? d3.median(estimable, d => d.lift_pct) : 0
 
 kpi = (label, value, note) => html`<div style="flex: 1 1 140px; padding: 8px 14px;
@@ -243,13 +284,25 @@ import {fitPlot, truncate} from "./charts.js"
 ```{ojs}
 //| padding: 0
 // Wraps to two per row on phones.
-html`<div style="display: flex; flex-wrap: wrap; gap: 8px;">
+isShrunk
+  ? html`<div style="display: flex; flex-wrap: wrap; gap: 8px;">
+  ${kpi("Cards shown", filtered.length, `of ${n_cards} fitted`)}
+  ${kpi("Interval excludes 1", nSigRaw, "95%, after shrinkage")}
+  ${kpi("Own data kept",
+        `${Math.round(100 * (d3.median(filtered, d => d.shrinkage_weight) ?? 0))}%`,
+        "median; rest pulled to group average")}
+  ${kpi("Median lift", `${medianLift > 0 ? "+" : ""}${medianLift.toFixed(1)}%`,
+        "win rate, current selection")}
+  ${kpi("Cards in a group", filtered.filter(d => d.group_name != null).length,
+        "pulled to their group's average")}
+</div>`
+  : html`<div style="display: flex; flex-wrap: wrap; gap: 8px;">
   ${kpi("Cards shown", filtered.length, `of ${n_cards} fitted`)}
   ${kpi("p < 0.05", nSigRaw, "unadjusted")}
   ${kpi("FDR significant", nSigFdr, "Benjamini-Hochberg")}
   ${kpi("Median lift", `${medianLift > 0 ? "+" : ""}${medianLift.toFixed(1)}%`,
         "win rate, current selection")}
-  ${kpi("Separated fits", nSeparated, hideSeparated ? "excluded" : "included")}
+  ${kpi("Median decks", medianDecks ?? "—", "per card, current selection")}
 </div>`
 ```
 
@@ -269,11 +322,11 @@ forestData.length === 0
       x: {
         type: "log",
         label: "Odds ratio (log scale)",
-        domain: [CI_FLOOR, CI_CEIL],
+        domain: forestDomain,
         grid: true,
         // Fewer ticks when narrow, so the labels don't run together.
-        ticks: width < 500 ? [0.1, 0.5, 1, 2, 10] : [0.1, 0.25, 0.5, 1, 2, 4, 10],
-        tickFormat: x => String(x)
+        ticks: width < 500 ? 4 : 7,
+        tickFormat: d3.format(".2~f")
       },
       y: {
         domain: forestData.map(d => d.card_name),
@@ -281,8 +334,8 @@ forestData.length === 0
         tickFormat: s => truncate(s, Math.min(190, width * 0.42) - 12)
       },
       color: {
-        domain: ["FDR significant", "p < 0.05", "Not significant"],
-        range: ["var(--bs-success)", "var(--bs-warning)", "var(--bs-secondary)"],
+        domain: sigDomain,
+        range: sigRange,
         legend: true,
         label: null
       },
@@ -292,25 +345,25 @@ forestData.length === 0
           y: "card_name",
           x1: "lo",
           x2: "hi",
-          stroke: d => d.sig_fdr ? "FDR significant"
-            : d.sig_raw ? "p < 0.05" : "Not significant",
+          stroke: sigOf,
           strokeWidth: 2,
           strokeOpacity: 0.7
         }),
         Plot.dot(forestData, {
           y: "card_name",
           x: "odds_ratio",
-          fill: d => d.sig_fdr ? "FDR significant"
-            : d.sig_raw ? "p < 0.05" : "Not significant",
+          fill: sigOf,
           r: 5,
           stroke: "var(--bs-body-bg)",
           strokeWidth: 1,
           channels: {
             Card: "card_name",
+            Group: d => d.group_name ?? "—",
+            Decks: "n_decks",
             Games: "n_games",
             OR: d => d.odds_ratio.toFixed(2),
             CI: d => `${d.ci_lower.toFixed(2)} – ${d.ci_upper.toFixed(2)}`,
-            p: d => d.p.toExponential(1),
+            p: d => d.p == null ? "—" : d.p.toExponential(1),
             "CI clipped": d => d.clipped ? "yes" : "no"
           },
           tip: {format: {x: false, y: false, fill: false, r: false}}
@@ -320,9 +373,42 @@ forestData.length === 0
 ```
 
 ```{ojs}
-//| title: "Volcano: Effect vs Evidence"
+//| title: "Effect vs Evidence (GLM: volcano · Shrunk: raw vs shrunk lift)"
 estimable.length === 0
   ? html`<p class="text-muted">No estimable cards match the current filters.</p>`
+  : isShrunk
+  // How far each card was pulled: compare the axis ranges. Small dots (few
+  // decks) sit near 0 on y whatever their raw lift; big dots keep more of it.
+  ? fitPlot(Plot, (width, height) => ({
+      width,
+      height,
+      marginLeft: 60,
+      marginBottom: 45,
+      x: {label: "Raw v2 lift (pp)", grid: true, nice: true},
+      y: {label: "Shrunk lift (pp)", grid: true, nice: true},
+      r: {range: [2, 12]},
+      color: {domain: sigDomain, range: sigRange, legend: true, label: null},
+      marks: [
+        Plot.ruleX([0], {stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6}),
+        Plot.ruleY([0], {stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6}),
+        Plot.dot(estimable, {
+          x: "raw_lift_pct",
+          y: "lift_pct",
+          r: "n_decks",
+          fill: sigOf,
+          fillOpacity: 0.75,
+          stroke: "var(--bs-body-bg)",
+          strokeWidth: 0.5,
+          channels: {
+            Card: "card_name",
+            Group: d => d.group_name ?? "—",
+            Decks: "n_decks",
+            "Own data kept": d => `${Math.round(100 * d.shrinkage_weight)}%`
+          },
+          tip: {format: {x: ".1f", y: ".1f", r: false, fill: false}}
+        })
+      ]
+    }))
   : fitPlot(Plot, (width, height) => ({
       width,
       height,
@@ -367,12 +453,15 @@ estimable.length === 0
 ```{ojs}
 //| title: "Detailed Estimates (pooled across all seasons)"
 Inputs.table(filtered, {
-  columns: [
-    "card_name", "n_games", "coef", "se", "odds_ratio",
-    "ci_lower", "ci_upper", "p", "p_adj", "lift_pct", "confidence", "best_model"
-  ],
+  columns: isShrunk
+    ? ["card_name", "group_name", "n_decks", "n_games", "lift_pct", "raw_lift_pct",
+       "odds_ratio", "ci_lower", "ci_upper", "shrinkage_weight"]
+    : ["card_name", "n_decks", "n_games", "coef", "se", "odds_ratio",
+       "ci_lower", "ci_upper", "p", "p_adj", "lift_pct", "best_model"],
   header: {
     card_name: "Card Name",
+    group_name: "Group",
+    n_decks: "Decks",
     n_games: "Games",
     coef: "Coef",
     se: "SE",
@@ -381,11 +470,13 @@ Inputs.table(filtered, {
     ci_upper: "CI high",
     p: "p",
     p_adj: "p (FDR)",
-    lift_pct: "Win rate lift",
-    confidence: "Confidence",
+    lift_pct: isShrunk ? "Shrunk lift" : "Win rate lift",
+    raw_lift_pct: "Raw v2 lift",
+    shrinkage_weight: "Own data kept",
     best_model: "Best AIC"
   },
   format: {
+    group_name: x => x ?? "—",
     coef: x => x == null ? "—" : x.toFixed(3),
     se: x => x == null ? "—" : x.toFixed(3),
     odds_ratio: orCell,
@@ -393,14 +484,17 @@ Inputs.table(filtered, {
     ci_upper: orCell,
     p: pCell,
     p_adj: pCell,
-    lift_pct: liftCell
+    lift_pct: liftCell,
+    raw_lift_pct: liftCell,
+    shrinkage_weight: x => x == null ? "—" : `${Math.round(100 * x)}%`
   },
   align: {
-    n_games: "right", coef: "right", se: "right", odds_ratio: "right",
+    n_decks: "right", n_games: "right", coef: "right", se: "right", odds_ratio: "right",
     ci_lower: "right", ci_upper: "right", p: "right", p_adj: "right",
-    lift_pct: "right"
+    lift_pct: "right", raw_lift_pct: "right", shrinkage_weight: "right"
   },
-  sort: "abs_coef",
+  // Inputs.table only sorts by a displayed column.
+  sort: "lift_pct",
   reverse: true,
   rows: 20,
   layout: "auto"
