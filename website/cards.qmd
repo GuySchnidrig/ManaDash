@@ -72,8 +72,8 @@ archetype_games = archetype_games[archetype_games["season_id"].astype(str) == "S
 overall_win_rate = float(archetype_games["games_won"].sum() / archetype_games["games_played"].sum())
 
 # --- Adjusted win rate (Season-All only) ----------------------------------------
-# ManaCore's shrunk estimate: the v2 model (player Elo, own and opponent
-# archetype) pulled towards the card's group average, so cards with few decks
+# ManaCore's shrunk estimate: the v3 model (Elo, player skill, own and
+# opponent archetype; v2 in older data) pulled towards the card's group average, so cards with few decks
 # are not ranked on noise. It is fit over all seasons, so it only exists for
 # Season-All. Optional, so the page still builds with older ManaCore outputs.
 glm = get_data("output_glm_only")

@@ -95,8 +95,16 @@ Each model adds one more thing to account for:
 |---|---|---|
 | **v0 (base)** | Player skill (Elo difference) | "Is the card good, or are its players just good?" |
 | **v1** | + own archetype | "...or is it just in a strong archetype?" |
-| **v2 (full)** | + opponent's archetype | "...or did it just face easy matchups?" |
-| **Shrunk v2 (recommended)** | v2, then pulled towards its group's average | "...and don't overreact to a lucky streak." |
+| **v2** | + opponent's archetype | "...or did it just face easy matchups?" |
+| **v3 (full)** | + each player's skill | "...or is the player better than their Elo says?" |
+| **Shrunk v3 (recommended)** | v3, then pulled towards its group's average | "...and don't overreact to a lucky streak." |
+
+**Player skill (v3)** is a second, more flexible skill measure next to Elo. The model learns
+one skill number per player from all their games at once. Elo then adds almost nothing on
+top, because the two measure the same thing. One caution: a player's skill number also
+includes how good their decks usually are, so a card that the same strong players always
+pick gets a bit less credit. That is the price of being careful about "good players pick
+good cards".
 
 **Shrunk** is the best single number for ranking cards. A card with little data is pulled
 strongly towards the average of similar cards (its group, e.g. other Fetchlands, or all cards
@@ -111,12 +119,12 @@ a card that went 8–2 once from topping the list.
 
 **Effect vs Evidence**
 : For the normal models, effect (across) against how sure we are (up): the cards top-left and
-  top-right are the clear results. For Shrunk, the raw v2 lift (across) against the shrunk lift
+  top-right are the clear results. For Shrunk, the raw v3 lift (across) against the shrunk lift
   (up): it shows how much each card was pulled towards its group.
 
 ### Why are so few cards "significant"? {#few-significant}
 
-On Shrunk v2 you will often see only one or two cards whose interval excludes 1 (Black Lotus,
+On Shrunk v3 you will often see only one or two cards whose interval excludes 1 (Black Lotus,
 for example), even though the top of the list clearly makes sense. That is not a bug. There is
 simply not enough data yet to *prove* that most single cards matter:
 
@@ -146,7 +154,7 @@ Single cards often have too few games; a group has many more. Two kinds of model
 | Model | Question |
 |---|---|
 | **Joint, per extra card (recommended)** | "What does *one more* card of this group in a deck do?" All groups are in one model together, and it also accounts for how many colours the deck plays. |
-| **v0, v1, v2** | "Do decks with *at least one* card of this group win more?" One group at a time, with the same controls as on Card Impact. |
+| **v0, v1, v2** | "Do decks with *at least one* card of this group win more?" One group at a time, with the same controls as v0–v2 on Card Impact. |
 
 The joint model is more reliable. Groups often show up together (decks with Fetchlands also
 have Dual lands), and looking at them one at a time lets each take credit for the others.
@@ -199,7 +207,7 @@ lose, and **how much** depends on who you played.
 **Win rate lift**
 : The same effect in a more familiar form: how many percentage points the win rate changes, from
   a 50% starting point. +3% means roughly 50% → 53%. *Shrunk lift* is the lift after shrinking;
-  *Raw v2 lift* is the v2 lift before it.
+  *Raw v3 lift* is the v3 lift before it.
 
 **95% interval / CI (CI low, CI high)**
 : The range the true effect is very likely in. If the whole range is above 1 (or above 0% lift),
@@ -210,7 +218,7 @@ lose, and **how much** depends on who you played.
   see [why](#few-significant).
 
 **Chance it helps** {#chance-it-helps}
-: Shrunk v2 only. How likely it is that the card really improves your win rate (its true
+: Shrunk v3 only. How likely it is that the card really improves your win rate (its true
   effect is above zero), given everything the model knows. 50% means "no idea, could go either
   way"; 90% or more is a strong sign the card is good; 10% or less that it hurts. Unlike
   "significant", this is not yes/no, so a card with little data can still show 80%
@@ -248,7 +256,7 @@ lose, and **how much** depends on who you played.
 
 **AIC / Best AIC**
 : A score for how well a model fits, with a penalty for extra parts. Lower is better. *Best AIC*
-  says which of v0, v1, v2 fits that card's data best.
+  says which of v0, v1, v2 fits that card's data best (v3 is fitted differently and has no AIC).
 
 **OR CV**
 : Card Groups only. How much the odds ratio changes between v0, v1 and v2. Small means the result

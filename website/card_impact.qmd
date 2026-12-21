@@ -81,7 +81,11 @@ for col in ("n_decks", "group_name"):
 
 SHARED = ["card_id", "card_name", "n_games", "n_decks", "group_name", "or_mean", "or_cv"]
 
-GLM_MODELS = ["v0", "v1", "v2"]
+# v3 (v2 + player skill as a random effect) is newer; older CSVs stop at v2.
+HAS_V3 = "v3_coef" in raw.columns
+GLM_MODELS = ["v0", "v1", "v2"] + (["v3"] if HAS_V3 else [])
+# The model the shrunk estimate starts from (ManaCore shrinks v3 when it has it).
+SHRUNK_BASE = "v3" if HAS_V3 else "v2"
 
 frames = []
 for v in GLM_MODELS:
@@ -93,18 +97,18 @@ for v in GLM_MODELS:
     part.insert(0, "model", v)
     frames.append(part)
 
-# Shrunk estimate: v2 pulled towards the card's group average (ManaCore does the
+# Shrunk estimate: v3 (or v2) pulled towards the card's group average (ManaCore does the
 # maths). It has an interval but no p-value, so "significant" here means the
 # 95% interval excludes an odds ratio of 1.
 HAS_SHRUNK = "shrunk_coef" in raw.columns
 if HAS_SHRUNK:
     shrunk = raw[SHARED + [
         "shrunk_coef", "shrunk_se", "shrunk_or", "shrunk_or_lower", "shrunk_or_upper",
-        "shrunk_lift_pct", "shrinkage_weight", "v2_win_rate_lift_pct",
+        "shrunk_lift_pct", "shrinkage_weight", f"{SHRUNK_BASE}_win_rate_lift_pct",
     ]].rename(columns={
         "shrunk_coef": "coef", "shrunk_se": "se", "shrunk_or": "odds_ratio",
         "shrunk_or_lower": "ci_lower", "shrunk_or_upper": "ci_upper",
-        "shrunk_lift_pct": "lift_pct", "v2_win_rate_lift_pct": "raw_lift_pct",
+        "shrunk_lift_pct": "lift_pct", f"{SHRUNK_BASE}_win_rate_lift_pct": "raw_lift_pct",
     })
     shrunk.insert(0, "model", "shrunk")
     # Chance the card's true effect is above zero ("it helps"), read off the
@@ -126,7 +130,8 @@ glm = pd.concat(frames, ignore_index=True)
 
 # Per-card best model by AIC, computed here because the CSV stores best_aic as a
 # value rather than a label.
-aic_wide = raw.set_index("card_id")[[f"{v}_aic" for v in GLM_MODELS]]
+# v3 is a penalised fit with no comparable AIC, so only v0-v2 compete here.
+aic_wide = raw.set_index("card_id")[[f"{v}_aic" for v in ["v0", "v1", "v2"]]]
 best_model = aic_wide.idxmin(axis=1).str.replace("_aic", "", regex=False)
 glm["best_model"] = glm["card_id"].map(best_model)
 glm["is_best"] = glm["model"] == glm["best_model"]
@@ -147,15 +152,17 @@ for col in ("separation", "sig_raw", "sig_fdr", "is_best"):
 glm = glm.astype(object).where(pd.notna(glm), None)
 
 model_labels = {
-    "shrunk": "Shrunk v2 (recommended)",
+    "shrunk": f"Shrunk {SHRUNK_BASE} (recommended)",
     "v0": "v0 - base",
     "v1": "v1 - + covariates",
-    "v2": "v2 - full",
+    "v2": "v2 - + opponent archetype",
+    "v3": "v3 - + player skill",
 }
 
 ojs_define(
     models=MODELS,
     model_labels=model_labels,
+    shrunk_base=SHRUNK_BASE,
     default_model="shrunk" if HAS_SHRUNK else "v1",
     n_cards=int(raw["card_name"].nunique()),
     # NB: do not name this `cards` -- that shadows the OJS stdlib `cards`
@@ -406,7 +413,7 @@ estimable.length === 0
       height,
       marginLeft: 60,
       marginBottom: 45,
-      x: {label: "Raw v2 lift (pp)", grid: true, nice: true},
+      x: {label: `Raw ${shrunk_base} lift (pp)`, grid: true, nice: true},
       y: {label: "Shrunk lift (pp)", grid: true, nice: true},
       r: {range: [2, 12]},
       color: {domain: sigDomain, range: sigRange, legend: true, label: null},
@@ -495,7 +502,7 @@ dataTable(Inputs, filtered, {
     p_adj: "p (FDR)",
     lift_pct: isShrunk ? "Shrunk lift" : "Win rate lift",
     p_better: "Chance it helps",
-    raw_lift_pct: "Raw v2 lift",
+    raw_lift_pct: `Raw ${shrunk_base} lift`,
     shrinkage_weight: "Own data kept",
     best_model: "Best AIC"
   },
