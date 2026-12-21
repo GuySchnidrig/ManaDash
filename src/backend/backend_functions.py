@@ -322,6 +322,33 @@ def calculate_stats(cards, player_id=None, deck_id=None, decks_df=None):
     return stats
 
 
+def card_image_src(names, ids=None):
+    """Image URL per card for the card previews.
+
+    Uses data/card_metadata.csv (written by src.backend.card_images; prefers a
+    locally mirrored image) when it exists. Cards it does not cover fall back to
+    Scryfall's image redirect for the card's Scryfall id, if one is given.
+    Returns a list aligned with `names`; None where no image is known.
+    """
+    names = pd.Series(list(names), dtype=object)
+    src = pd.Series([None] * len(names), dtype=object)
+    path = os.path.join(DATA_DIR, "card_metadata.csv")
+    if os.path.exists(path):
+        meta = pd.read_csv(path)
+        url = meta["image_url"]
+        if "local_path" in meta.columns:
+            local = meta["local_path"].fillna("").astype(str).str.strip()
+            url = url.where(local == "", local)
+        lookup = dict(zip(meta["card_name"], url))
+        src = names.map(lookup).astype(object)
+    if ids is not None:
+        ids = pd.Series(list(ids), dtype=object)
+        api = ids.map(lambda i: f"https://api.scryfall.com/cards/{i}?format=image&version=normal"
+                      if isinstance(i, str) and i else None)
+        src = src.where(src.notna(), api)
+    return [None if pd.isna(x) else x for x in src]
+
+
 def initialize_data():
     """Call this once at build time (e.g. top of a shared Quarto setup chunk)"""
     load_all_csv_data()

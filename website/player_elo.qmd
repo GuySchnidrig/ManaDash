@@ -124,6 +124,21 @@ display(HTML(
 #pf .pf-item { display: flex; align-items: center; gap: .4rem; padding: .12rem 0; cursor: pointer; }
 #pf .pf-item.pf-hidden { display: none; }
 #pf .pf-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* dark mode: dark-theme text colour, ManaDash header yellow on hover */
+body.quarto-dark #pf,
+body.quarto-dark #pf .pf-name { color: #ded8c8; }
+body.quarto-dark #pf .pf-btns button,
+body.quarto-dark #pf-search {
+  color: #ded8c8;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+}
+body.quarto-dark #pf .pf-item:hover .pf-name,
+body.quarto-dark #pf .pf-btns button:hover { color: #F1E6B2; }
+body.quarto-dark #pf .pf-btns button:hover { border-color: rgba(241, 230, 178, 0.5); }
+body.quarto-dark #pf-search::placeholder { color: rgba(222, 216, 200, 0.6); }
 </style>
 <script>
 (function () {
@@ -177,7 +192,11 @@ display(HTML(
     });
 
        
-    function fit() { Plotly.Plots.resize(el); }
+    // Show fewer draft labels on narrow plots (e.g. phones) so they don't overlap.
+    function fit() {
+      Plotly.relayout(el, {"xaxis.nticks": Math.max(2, Math.floor(el.clientWidth / 90))});
+      Plotly.Plots.resize(el);
+    }
     window.addEventListener("resize", fit);
     fit();
 

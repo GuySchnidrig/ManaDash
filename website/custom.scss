@@ -43,6 +43,113 @@ $navbar-hl: #F1E6B2;
   color: #F1E6B2 !important;
   background-color: transparent !important;
 }
+// Card Stats preview panel (cards.qmd): fills its card like a fitPlot chart;
+// the image gets whatever height the text below it leaves.
+.observablehq:has(> .card-preview) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.card-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card-preview-info {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.card-preview-hint {
+  margin: 0;
+}
+
+// Card Groups preview (card_groups.qmd): group info, then its cards as a grid
+// of thumbnails that scrolls if the group is large.
+.observablehq:has(> .group-preview) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.group-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.group-preview-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(95px, 1fr));
+  gap: 6px;
+  align-content: start;
+
+  img {
+    width: 100%;
+    display: block;
+    border-radius: 4.75% / 3.5%;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  }
+}
+
+.group-preview-noimg {
+  aspect-ratio: 488 / 680;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  text-align: center;
+  font-size: 11px;
+  border-radius: 4.75% / 3.5%;
+  background: var(--bs-tertiary-bg);
+}
+
+// Image holder takes the free height; the image keeps the card's own shape so
+// the rounded corners (as in the deck viewer) sit on the card.
+.card-preview-img {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+
+  img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    border-radius: 4.75% / 3.5%;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  }
+}
+
+@media (max-width: 575.98px) {
+  .card-preview-img {
+    flex: none;
+    height: 260px;
+  }
+}
+
+// dataTable rows with onClick (e.g. Card Stats: click a row to select the card).
+.table-rows-clickable tbody tr { cursor: pointer; }
+.table-rows-clickable tbody tr:hover td { background-color: rgba(128, 128, 128, 0.12); }
+.row-card-clickable { cursor: pointer; }
+// dataTable highlight: the selected card's row.
+.table-rows-clickable tbody tr.row-highlight td {
+  // No bold: it would widen the columns and shift the table.
+  background-color: rgba(128, 128, 128, 0.28);
+}
+
 // "How this page works" button in the model pages' toolbars (links to
 // models.qmd). Sits at the right end of the filters.
 .toolbar :has(> .info-link) {

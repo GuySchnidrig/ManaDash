@@ -106,6 +106,20 @@ group_stats = group_stats.sort_values(
 # NaN is not valid JSON (joint rows have no AIC or OR CV); send nulls instead.
 group_stats = group_stats.astype(object).where(pd.notna(group_stats), None)
 
+# Cards in each group, for the group preview panel (ManaCore's per-card output
+# carries each card's group). Optional, so the page builds without it.
+CARDS_PATH = os.path.join(DATA_DIR, "output_glm_only.csv")
+if os.path.exists(CARDS_PATH):
+    members = pd.read_csv(CARDS_PATH, usecols=["card_id", "card_name", "group_name"])
+    members = members.dropna(subset=["group_name"])
+    members["image_src"] = card_image_src(members["card_name"], members["card_id"])
+    # Double-faced / split cards: front name only.
+    members["card_name"] = members["card_name"].astype(str).str.split(" // ").str[0]
+    members = members.sort_values(["group_name", "card_name"])[["group_name", "card_name", "image_src"]]
+    members = members.astype(object).where(pd.notna(members), None)
+else:
+    members = pd.DataFrame(columns=["group_name", "card_name", "image_src"])
+
 models = [MODEL_LABELS[m] for m in MODELS]
 model_lookup = {MODEL_LABELS[m]: m for m in MODELS}
 
@@ -117,6 +131,7 @@ ojs_define(
     # NB: do not name this `cards` -- that shadows the OJS stdlib `cards`
     # reactive that Quarto uses to autosize Plot.plot() calls in dashboards.
     group_stats=group_stats,
+    group_members=members,
 )
 ```
 
@@ -209,6 +224,22 @@ topGroups = groupRows
 
 ```{ojs}
 //| output: false
+// ---- Linked selection + group preview -----------------------------------------
+// Hovering a group in the chart or table shows its cards in the preview.
+// Clicking selects it: a ring in the chart (other groups fade), its table row
+// is highlighted and scrolled to, and the preview keeps it. Click it again, or
+// empty chart space, to clear.
+mutable selectedGroup = null
+pick = d => { mutable selectedGroup = d && d.group_name !== selectedGroup ? d.group_name : null; }
+isSel = d => d.group_name === selectedGroup
+dotOpacity = d => selectedGroup == null ? 1 : isSel(d) ? 1 : 0.2
+lineOpacity = d => selectedGroup == null ? 0.7 : isSel(d) ? 0.9 : 0.15
+pinnedGroup = groupRows.find(isSel) ?? (groupRows.length === 1 ? groupRows[0] : null)
+membersOf = d3.group(transpose(group_members), d => d.group_name)
+```
+
+```{ojs}
+//| output: false
 fmtOR = d3.format(".3f")
 fmtPP = d3.format("+.2f")
 fmtP  = p => p < 0.001 ? d3.format(".2e")(p) : d3.format(".3f")(p)
@@ -233,13 +264,14 @@ pCell = p => htl.html`<span style="color: ${
 
 ```{ojs}
 //| output: false
-import {fitPlot, truncate, dataTable} from "./charts.js"
+import {fitPlot, withCardPreview, onPick, truncate, dataTable} from "./charts.js"
 ```
 
 # Main Content
 
-## Column   {height="50%"}
+## Row   {height="55%"}
 
+### Column {width="60%"}
 
 ```{ojs}
 //| title: "Group Effect on Game Win: Odds Ratio (95% CI; joint model = per extra card)"
@@ -254,7 +286,7 @@ import {fitPlot, truncate, dataTable} from "./charts.js"
   const xDomain = [Math.min(lo, 1) / 1.15, Math.max(hi, 1) * 1.15];
 
   // Fill the card, but keep rows readable; the card scrolls if they need more.
-  return fitPlot(Plot, (width, height) => ({
+  return onPick(withCardPreview(fitPlot(Plot, (width, height) => ({
     width,
     height: Math.max(height, groupRows.length * 24 + 70),
     // Names take up to 190px, but never more than ~40% of a narrow screen.
@@ -290,7 +322,7 @@ import {fitPlot, truncate, dataTable} from "./charts.js"
         x2: "or_upper",
         stroke: sigLevel,
         strokeWidth: 2,
-        strokeOpacity: 0.7
+        strokeOpacity: lineOpacity
       }),
       // Whisker caps: `markerStart/markerEnd: "tick"` needs a newer Plot
       // than Quarto bundles, so draw them as marks instead.
@@ -299,7 +331,7 @@ import {fitPlot, truncate, dataTable} from "./charts.js"
         x: "or_lower",
         stroke: sigLevel,
         strokeWidth: 2,
-        strokeOpacity: 0.7,
+        strokeOpacity: lineOpacity,
         inset: 11
       }),
       Plot.tickX(groupRows, {
@@ -307,13 +339,14 @@ import {fitPlot, truncate, dataTable} from "./charts.js"
         x: "or_upper",
         stroke: sigLevel,
         strokeWidth: 2,
-        strokeOpacity: 0.7,
+        strokeOpacity: lineOpacity,
         inset: 11
       }),
       Plot.dot(groupRows, {
         y: "group_name",
         x: "or",
         fill: sigLevel,
+        fillOpacity: dotOpacity,
         r: 6,
         stroke: "white",
         strokeWidth: 1,
@@ -329,15 +362,55 @@ import {fitPlot, truncate, dataTable} from "./charts.js"
         tip: {format: {
           Group: true, Games: ",.0f", "95% CI": true, [liftLabel]: true,
           "p (raw)": true, "p (FDR)": true, AIC: true,
-          x: false, y: false, fill: false, r: false
+          x: false, y: false, fill: false, r: false, fillOpacity: false
         }}
+      }),
+      // Ring on the selected group (its name is already on the axis).
+      Plot.dot(groupRows.filter(isSel), {
+        y: "group_name", x: "or", r: 10, fill: "none",
+        stroke: "var(--bs-body-color)", strokeWidth: 2.5
       })
     ]
-  }));
+  })), groupPreview), pick);
 }
 ```
 
-## Column   {height="20%"}
+### Column {width="40%"}
+
+```{ojs}
+//| title: "Cards in Group"
+// Shows the hovered group's cards, else the selected group's, else a hint.
+// Hover updates the DOM directly, so the chart is not redrawn.
+groupPreview = {
+  const head = htl.html`<div class="card-preview-info"></div>`;
+  const grid = htl.html`<div class="group-preview-grid"></div>`;
+  const hint = htl.html`<p class="text-muted card-preview-hint">
+    Hover a group to see its cards. Click it to select it in the chart and the table.</p>`;
+  const el = htl.html`<div class="group-preview">${head}${grid}${hint}</div>`;
+
+  let current;
+  el.show = d => {
+    d = d ?? pinnedGroup;
+    if (d === current) return;
+    current = d;
+    hint.style.display = d ? "none" : "";
+    const cards = d ? membersOf.get(d.group_name) ?? [] : [];
+    head.replaceChildren(...(d ? [htl.html`
+      <div style="font-weight: 600;">${d.group_name}${isSel(d) ? " (selected)" : ""}</div>
+      <div>${liftLabel} ${liftCell(d.win_rate_lift_pct)} · OR ${fmtOR(d.or)}
+        · p (FDR) ${pCell(d.p_adj)}</div>
+      <div style="opacity: 0.8;">${cards.length} cards · ${d.n_games_with_group} games</div>`] : []));
+    grid.replaceChildren(...cards.map(c => c.image_src
+      ? htl.html`<img src=${c.image_src} alt=${c.card_name} title=${c.card_name} loading="lazy">`
+      : htl.html`<div class="group-preview-noimg">${c.card_name}</div>`));
+  };
+  el.show(null);
+  return el;
+}
+```
+
+## Row   {height="45%"}
+
 ```{ojs}
 //| title: "Detailed Group Statistics"
 dataTable(Inputs, groupRows, {
@@ -382,6 +455,9 @@ dataTable(Inputs, groupRows, {
   layout: "auto"
 }, {
   title: "group_name",
-  keys: ["win_rate_lift_pct", "n_games_with_group", "p_adj"]
+  keys: ["win_rate_lift_pct", "n_games_with_group", "p_adj"],
+  onClick: pick,
+  onHover: d => groupPreview.show(d),
+  highlight: isSel
 })
 ```

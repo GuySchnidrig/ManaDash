@@ -60,7 +60,10 @@ export function fitPlot(Plot, options) {
         style: {fontSize: `${FONT_SIZE}px`, background: "transparent"},
         ...options(width, h),
       });
-      box.replaceChildren(node);
+      // Swap only the chart, so extras added to the box (card preview) stay.
+      if (box.plotNode?.isConnected) box.plotNode.replaceWith(node);
+      else box.prepend(node);
+      box.plotNode = node;
       return node;
     };
 
@@ -76,6 +79,55 @@ export function fitPlot(Plot, options) {
     if (!frame) frame = requestAnimationFrame(draw);
   });
   observer.observe(box);
+  return box;
+}
+
+// withCardPreview(box, panel) feeds a fitPlot chart's hover into a card
+// preview panel: panel.show(datum) while the pointer is on a dot, and
+// panel.show(null) (back to the panel's default card) when it leaves. Plot fires
+// a bubbling "input" event with the hovered datum as the figure's value.
+export function withCardPreview(box, panel) {
+  box.addEventListener("input", e => panel.show(e.target.value ?? null));
+  box.addEventListener("pointerleave", () => panel.show(null));
+  return box;
+}
+
+// cardPreview({fallback, info, hint}) is a card preview panel: the card's
+// image (datum.image_src) with info(datum) below it. panel.show(datum) shows a
+// card (e.g. on hover); panel.show(null) goes back to fallback() (e.g. the
+// selected card), or the hint when that is null too. Hover updates the DOM
+// directly, so charts are not redrawn while the mouse moves. Styles:
+// .card-preview in custom.scss.
+export function cardPreview({fallback = () => null, info = d => d.card_name, hint = ""} = {}) {
+  const img = el("img", {alt: ""});
+  // The holder takes the height the text leaves free; the image fits inside it
+  // at its own shape, so the rounded corners sit on the card itself.
+  const holder = el("div", {className: "card-preview-img"}, img);
+  const text = el("div", {className: "card-preview-info"});
+  const hintEl = el("p", {className: "text-muted card-preview-hint"}, hint);
+  const panel = el("div", {className: "card-preview"}, holder, text, hintEl);
+
+  let current;
+  panel.show = d => {
+    d = d ?? fallback();
+    if (d === current) return;
+    current = d;
+    hintEl.style.display = d ? "none" : "";
+    holder.style.display = d?.image_src ? "" : "none";
+    if (d?.image_src && img.getAttribute("src") !== d.image_src) img.src = d.image_src;
+    img.alt = d?.card_name ?? "";
+    const body = d ? info(d) : null;
+    text.replaceChildren(...(body == null ? [] : [].concat(body)));
+  };
+  panel.show(null);
+  return panel;
+}
+
+// onPick(box, pick) calls pick(datum) when a fitPlot chart is clicked: the
+// datum of the dot under the pointer (Plot's tip), or null on empty space.
+export function onPick(box, pick) {
+  box.style.cursor = "pointer";
+  box.addEventListener("click", () => pick(box.plotNode?.value ?? null));
   return box;
 }
 
@@ -157,7 +209,7 @@ function verticalBars(Plot, rows, {x, y, yLabel, colors, rule = null, yMin,
     },
     color: colorScale(colors),
     marks: [
-      Plot.barY(rows, {x, y, fill: x, tip: true}),
+      Plot.barY(rows, {x, y, fill: x, tip: {format: {fill: false}}}),
       ruleY == null ? null : Plot.ruleY([ruleY], {
         stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.5,
       }),
@@ -197,7 +249,7 @@ function horizontalBars(Plot, rows, {x, y, yLabel, colors, rule = null, yMin,
     },
     color: colorScale(colors),
     marks: [
-      Plot.barX(rows, {y: x, x: y, fill: x, tip: true}),
+      Plot.barX(rows, {y: x, x: y, fill: x, tip: {format: {fill: false}}}),
       ruleX == null ? null : Plot.ruleX([ruleX], {
         stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.5,
       }),
@@ -220,6 +272,10 @@ function horizontalBars(Plot, rows, {x, y, yLabel, colors, rule = null, yMin,
 //   subtitle  column name or d => text, shown small next to the title
 //   keys      columns for the summary line; default the next three
 //   tableStyle  styles applied to the table only (not the phone cards)
+//   onClick   d => ..., called with a row's datum when the row is clicked
+//   onHover   d => ..., called with a row's datum on hover, and null on leave
+//   highlight d => boolean; the first matching row is highlighted and
+//             scrolled into view (the table keeps all its rows)
 // A sort dropdown replaces the clickable headers, and rows come PHONE_PAGE at a
 // time behind a "Show more" button.
 
@@ -227,13 +283,78 @@ const PHONE_PAGE = 20;
 
 export function dataTable(Inputs, rows, options = {}, phone = {}) {
   if (isPhone()) return rowCards(rows, options, phone);
-  const table = Inputs.table(rows, options);
+  const {onClick, onHover, highlight} = phone;
+  if (!onClick && !onHover && !highlight) {
+    const table = Inputs.table(rows, options);
+    Object.assign(table.style, phone.tableStyle ?? {});
+    return table;
+  }
+
+  // Inputs.table has no row events, so the first column's cell carries the
+  // row's index (data-row) and the table listens for clicks and hovers.
+  const columns = options.columns ?? Object.keys(rows[0] ?? {});
+  const first = columns[0], fmt = options.format?.[first];
+  const format = {...options.format, [first]: (x, i, data) => {
+    const v = fmt ? fmt(x, i, data) : x;
+    return el("span", {dataset: {row: i}}, v instanceof Node ? v : String(v ?? "—"));
+  }};
+  const table = Inputs.table(rows, {...options, format});
   Object.assign(table.style, phone.tableStyle ?? {});
+  table.classList.add("table-rows-clickable");
+
+  if (highlight) highlightRow(table, rows.findIndex(highlight));
+
+  const rowOf = e => {
+    const tag = e.target.closest?.("tbody tr")?.querySelector("[data-row]");
+    return tag ? rows[+tag.dataset.row] : null;
+  };
+  if (onClick) table.addEventListener("click", e => {
+    if (e.target.closest("input")) return;   // the selection checkboxes
+    const d = rowOf(e);
+    if (d) onClick(d);
+  });
+  if (onHover) {
+    let last = null;
+    table.addEventListener("pointerover", e => {
+      const d = rowOf(e);
+      if (d !== last) onHover(last = d);
+    });
+    table.addEventListener("pointerleave", () => onHover(last = null));
+  }
   return table;
 }
 
-function el(tag, props = {}, ...children) {
+// Highlights the table row for rows[index] and scrolls it into view.
+// Inputs.table only builds rows as you scroll (it listens for "scroll" on the
+// form), so fire scroll events until the row exists, then scroll to it once
+// the table is on the page.
+function highlightRow(table, index) {
+  if (index < 0) return;
+  const find = () => table.querySelector(`[data-row="${index}"]`)?.closest("tr");
+  let tr = find();
+  for (let k = 0; !tr && k < 200; k++) {
+    table.dispatchEvent(new Event("scroll"));
+    tr = find();
+  }
+  if (!tr) return;
+  tr.classList.add("row-highlight");
+  table.scrollTop = 0;
+
+  const scroll = (tries = 0) => {
+    if (!table.isConnected || !table.clientHeight) {
+      if (tries < 50) requestAnimationFrame(() => scroll(tries + 1));
+      return;
+    }
+    // The table form is the scroll box; centre the row in it.
+    const box = table.getBoundingClientRect(), r = tr.getBoundingClientRect();
+    table.scrollTop += r.top - box.top - (table.clientHeight - r.height) / 2;
+  };
+  requestAnimationFrame(() => scroll());
+}
+
+function el(tag, {dataset, ...props} = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
+  if (dataset) Object.assign(node.dataset, dataset);
   node.append(...children.filter(c => c != null));
   return node;
 }
@@ -265,7 +386,11 @@ function rowCards(rows, {columns, header = {}, format = {}, sort, reverse}, phon
   const field = (c, d, i) => el("span", {className: "row-card-field"},
     el("span", {className: "row-card-label"}, name(c)), " ", value(c, d, i));
 
-  const card = (d, i) => el("div", {className: "row-card"},
+  const card = (d, i) => el("div", {
+      className: "row-card" + (phone.onClick ? " row-card-clickable" : ""),
+      // Not when opening "More".
+      onclick: phone.onClick ? e => { if (!e.target.closest("details")) phone.onClick(d); } : null,
+    },
     el("div", {className: "row-card-title"}, String(titleOf(d) ?? "—"),
       subtitleOf ? el("span", {className: "row-card-sub"}, String(subtitleOf(d) ?? "")) : null),
     keys.length ? el("div", {className: "row-card-keys"}, ...keys.map(c => field(c, d, i))) : null,

@@ -70,7 +70,9 @@ rate (across) and the median play rate (up and down).
 | **Overrated** | Played a lot, but not winning. Popular, maybe not as good as people think. |
 | **Cut candidates** | Rarely played and not winning (or never played). First in line to leave the cube. |
 
-The **Underrated** and **Cut Candidates** lists show the top cards from those corners.
+The **Underrated** and **Cut Candidates** lists show the top cards from those corners. A card only
+counts as a cut candidate once it has been in the cube for at least 6 drafts, so new
+additions get a fair chance first.
 
 **Raw Win Rate vs Games** plots every card's raw win rate against how many games it has. Cards
 on the left (few games) jump around a lot; that is mostly luck. Trust the cards on the right more.

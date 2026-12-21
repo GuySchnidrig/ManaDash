@@ -95,6 +95,10 @@ else:
     for col in ("adj_win_rate", "adj_lo", "adj_hi", "group_name"):
         card_stats[col] = np.nan
 
+# Card image for the preview panel: card_metadata.csv if present, else
+# Scryfall's image for the card's Scryfall id.
+card_stats["image_src"] = card_image_src(card_stats["card_name"], card_stats["scryfallId"])
+
 card_stats = card_stats.sort_values("games_played", ascending=False)
 card_stats = card_stats.astype(object).where(pd.notna(card_stats), None)
 
@@ -138,7 +142,7 @@ viewof cardSearch = Inputs.text({
 
 viewof inCubeOnly = Inputs.toggle({
   label: "Only current cube",
-  value: true
+  value: false
 })
 
 viewof minGames = Inputs.number([0, Infinity], {
@@ -200,14 +204,22 @@ underrated = plotted
   .slice(0, 6)
 
 // Cut candidates: rarely played and not winning (or never played at all).
+// A card must have been in the cube for at least CUT_MIN_DRAFTS drafts first,
+// so cards that were only just added are not flagged.
+CUT_MIN_DRAFTS = 6
 cutList = base
   .filter(d => d.mainboard_rate != null && d.mainboard_rate < medianPlay &&
+               (d.total_drafts_in_season ?? 0) >= CUT_MIN_DRAFTS &&
                !(rateOf(d) >= overall_win_rate))
   .sort((a, b) => d3.ascending(a.mainboard_rate, b.mainboard_rate) ||
                   d3.ascending(rateOf(a) ?? -1, rateOf(b) ?? -1))
   .slice(0, 6)
 
 pct = x => `${(x * 100).toFixed(1)}%`
+
+// Double-faced / split cards: "Ajani, Nacatl Pariah // Ajani, Nacatl Avenger"
+// shows as just the front name.
+frontName = name => String(name ?? "").split(" // ")[0]
 rateCell = x => x == null
   ? htl.html`<span style="opacity: 0.5;">—</span>`
   : htl.html`<span style="color: ${
@@ -226,11 +238,42 @@ playedText = d => {
     ? `${base}, ~${d3.format(".1~f")(d.drafts_opened)} opened` : base;
 }
 
+// ---- Linked selection --------------------------------------------------------
+// Clicking a card in either chart or list selects it everywhere: it gets a ring
+// in both charts and the other dots fade, and its table row is highlighted and
+// scrolled to. Clicking it again (or empty chart space) clears it.
+mutable selectedCard = null
+
+pick = name => { mutable selectedCard = name === selectedCard ? null : name; }
+
+isSel = d => d.card_name === selectedCard
+
+// Card the preview panel shows when nothing is hovered: the selected card, or
+// the only card left when the filters (e.g. the search) narrow it to one.
+pinnedCard = filtered.find(isSel) ?? (filtered.length === 1 ? filtered[0] : null)
+
+dotOpacity = d => selectedCard == null ? 0.75 : isSel(d) ? 0.95 : 0.15
+
+// Ring + label marks drawn on top of a chart's dots for the selected card.
+selectionMarks = (rows, x, y) => {
+  const sel = rows.filter(isSel);
+  return [
+    Plot.dot(sel, {x, y, r: 9, fill: "none", stroke: "var(--bs-body-color)", strokeWidth: 2.5}),
+    Plot.text(sel, {x, y, text: "card_name", dy: -16, fontWeight: 600,
+                    stroke: "var(--bs-body-bg)", strokeWidth: 4, fill: "var(--bs-body-color)"})
+  ];
+}
+
 listCard = (rows, colour, empty) => rows.length === 0
-  ? html`<p class="text-muted">${empty}</p>`
-  : html`<div style="display: flex; flex-direction: column; gap: 6px;">
-      ${rows.map(d => html`
-        <div style="padding: 6px 12px; background: var(--bs-tertiary-bg);
+  ? htl.html`<p class="text-muted">${empty}</p>`
+  : htl.html`<div style="display: flex; flex-direction: column; gap: 6px;">
+      ${rows.map(d => htl.html`
+        <div onclick=${() => pick(d.card_name)}
+             onmouseenter=${() => previewPanel.show(d)}
+             onmouseleave=${() => previewPanel.show(null)}
+             style="padding: 6px 12px; cursor: pointer;
+                    background: ${isSel(d) ? "rgba(128,128,128,0.25)" : "var(--bs-tertiary-bg)"};
+                    outline: ${isSel(d) ? "2px solid var(--bs-body-color)" : "none"};
                     border-left: 4px solid ${colour}; border-radius: 5px;">
           <div style="font-weight: 600;">${d.card_name}</div>
           <div style="font-size: 13px; opacity: 0.8;">
@@ -243,18 +286,20 @@ listCard = (rows, colour, empty) => rows.length === 0
 
 ```{ojs}
 //| output: false
-import {fitPlot, truncate, dataTable} from "./charts.js"
+import {fitPlot, withCardPreview, cardPreview, onPick, truncate, dataTable} from "./charts.js"
 ```
 
 # Main Content
 
 ## Row {height="55%"}
 
+### Column {width="42%"}
+
 ```{ojs}
 //| title: "Play Rate vs Win Rate (Season-All: adjusted · single season: raw)"
 plotted.length === 0
   ? html`<p class="text-muted">No cards match the current filters.</p>`
-  : fitPlot(Plot, (width, height) => {
+  : onPick(withCardPreview(fitPlot(Plot, (width, height) => {
       const lo = d3.min(plotted, rateOf), hi = d3.max(plotted, rateOf);
       const pad = (hi - lo) * 0.08 || 0.02;
       return {
@@ -279,7 +324,7 @@ plotted.length === 0
             y: rateOf,
             r: "games_played",
             fill: quadrantOf,
-            fillOpacity: 0.75,
+            fillOpacity: dotOpacity,
             stroke: "var(--bs-body-bg)",
             strokeWidth: 0.5,
             channels: {
@@ -290,12 +335,15 @@ plotted.length === 0
                 ? `${pct(d.adj_lo)} – ${pct(d.adj_hi)}` : "—",
               "Raw win rate": d => d.game_win_rate == null ? "—" : pct(d.game_win_rate)
             },
-            tip: {format: {x: ".0%", y: ".1%", r: false, fill: false}}
-          })
+            tip: {format: {Card: true, x: ".0%", y: ".1%", r: false, fill: false, fillOpacity: false}}
+          }),
+          ...selectionMarks(plotted, "mainboard_rate", rateOf)
         ]
       };
-    })
+    }), previewPanel), d => pick(d?.card_name ?? null))
 ```
+
+### Column {width="38%"}
 
 ```{ojs}
 //| title: "Raw Win Rate vs Games"
@@ -303,7 +351,7 @@ plotted.length === 0
   const rows = filtered.filter(d => d.game_win_rate != null && d.games_played > 0);
   if (rows.length === 0) return html`<p class="text-muted">No cards match the current filters.</p>`;
 
-  return fitPlot(Plot, (width, height) => ({
+  return onPick(withCardPreview(fitPlot(Plot, (width, height) => ({
     width,
     height,
     marginLeft: 60,
@@ -319,15 +367,34 @@ plotted.length === 0
         y: "game_win_rate",
         r: "games_played",
         fill: "var(--bs-primary)",
-        fillOpacity: 0.7,
+        fillOpacity: dotOpacity,
         stroke: "var(--bs-body-bg)",
         strokeWidth: 0.5,
         channels: {Card: "card_name"},
-        tip: {format: {Card: true, x: ",.0f", y: ".1%", r: false}}
-      })
+        tip: {format: {Card: true, x: ",.0f", y: ".1%", r: false, fillOpacity: false}}
+      }),
+      ...selectionMarks(rows, "games_played", "game_win_rate")
     ]
-  }));
+  })), previewPanel), d => pick(d?.card_name ?? null));
 }
+```
+
+### Column {width="20%"}
+
+```{ojs}
+//| title: "Card Preview"
+// One preview for the whole page. Hovering a dot in either chart, a card in the
+// lists or a table row shows it here; otherwise it shows the selected card.
+previewPanel = cardPreview({
+  fallback: () => pinnedCard,
+  hint: "Hover a card to preview it. Click it to select it in both charts and the table.",
+  info: d => htl.html`
+    <div style="font-weight: 600;">${frontName(d.card_name)}${isSel(d) ? " (selected)" : ""}</div>
+    <div>${rateText(d)}</div>
+    <div>Played ${d.mainboard_rate == null ? "—" : pct(d.mainboard_rate)} when opened</div>
+    <div style="opacity: 0.8;">${playedText(d)} · ${d.games_played ?? 0} games</div>
+    ${d.group_name ? htl.html`<div style="opacity: 0.8;">Group: ${d.group_name}</div>` : ""}`
+})
 ```
 
 ## Row {height="45%"}
@@ -368,6 +435,7 @@ dataTable(Inputs, filtered, {
     adj_hi: "95% high"
   },
   format: {
+    card_name: frontName,
     group_name: x => x ?? "—",
     mainboard_rate: x => x == null ? "—" : `${Math.round(x * 100)}%`,
     game_win_rate: rateCell,
@@ -384,7 +452,10 @@ dataTable(Inputs, filtered, {
   rows: 20,
   layout: "auto"
 }, {
-  title: "card_name",
+  title: d => frontName(d.card_name),
+  onClick: d => pick(d.card_name),
+  onHover: d => previewPanel.show(d),
+  highlight: isSel,
   keys: useAdjusted
     ? ["adj_win_rate", "game_win_rate", "games_played", "mainboard_rate"]
     : ["game_win_rate", "games_played", "mainboard_rate"]

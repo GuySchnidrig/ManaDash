@@ -33,10 +33,15 @@ execute:
 #| output: false
 #| echo: false
 
+import os
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.getcwd(), "..")))
+from src.backend.backend_functions import card_image_src
 
 # The GLM is fit once over all seasons, so this page deliberately has no
 # season selector -- see the note in the Detailed Estimates card.
@@ -148,6 +153,11 @@ glm[float_cols] = glm[float_cols].round(6)
 for col in ("separation", "sig_raw", "sig_fdr", "is_best"):
     glm[col] = glm[col].astype(bool)
 
+# Card image for the preview panel (card_metadata.csv, else Scryfall by id).
+glm["image_src"] = card_image_src(glm["card_name"], glm["card_id"])
+# Double-faced / split cards: show only the front name ("A // B" -> "A").
+glm["card_name"] = glm["card_name"].astype(str).str.split(" // ").str[0]
+
 # NaN is not valid JSON; convert to None so OJS receives nulls.
 glm = glm.astype(object).where(pd.notna(glm), None)
 
@@ -164,7 +174,6 @@ ojs_define(
     model_labels=model_labels,
     shrunk_base=SHRUNK_BASE,
     default_model="shrunk" if HAS_SHRUNK else "v1",
-    n_cards=int(raw["card_name"].nunique()),
     # NB: do not name this `cards` -- that shadows the OJS stdlib `cards`
     # reactive that Quarto uses to autosize Plot.plot() calls in dashboards.
     glm_rows=glm,
@@ -258,19 +267,6 @@ forestDomain = forestData.length
      Math.max(d3.max(forestData, d => d.hi), 1) * 1.08]
   : [0.5, 2]
 
-nSigRaw = filtered.filter(d => d.sig_raw).length
-nSigFdr = filtered.filter(d => d.sig_fdr).length
-medianDecks = d3.median(filtered, d => d.n_decks)
-medianLift = estimable.length ? d3.median(estimable, d => d.lift_pct) : 0
-
-kpi = (label, value, note) => html`<div style="flex: 1 1 140px; padding: 8px 14px;
-    background: var(--bs-tertiary-bg); border-radius: 5px;">
-  <div style="font-size: 12px; opacity: 0.7; text-transform: uppercase;
-              letter-spacing: 0.03em;">${label}</div>
-  <div style="font-size: 24px; font-weight: 700; line-height: 1.2;">${value}</div>
-  <div style="font-size: 12px; opacity: 0.6;">${note}</div>
-</div>`
-
 pCell = x => x == null
   ? htl.html`<span style="opacity: 0.5;">—</span>`
   : htl.html`<span style="color: ${x < 0.05 ? "var(--bs-success)" : "inherit"};
@@ -295,6 +291,32 @@ chanceChannel = isShrunk
   ? {"Chance it helps": d => d.p_better == null ? "—" : chanceText(d.p_better)}
   : {}
 
+// ---- Linked selection + card preview -----------------------------------------
+// Hovering a dot or a table row previews the card. Clicking one selects it
+// everywhere: a ring in both charts (other cards fade), its table row is
+// highlighted and scrolled to, and the preview keeps it. Click it again, or empty chart space, to
+// clear.
+mutable selectedCard = null
+// Charts: hover previews, click selects.
+linked = box => onPick(withCardPreview(box, previewPanel), pin)
+pin = d => { mutable selectedCard = d && d.card_name !== selectedCard ? d.card_name : null; }
+isSel = d => d.card_name === selectedCard
+dotOpacity = d => selectedCard == null ? 0.75 : isSel(d) ? 0.95 : 0.15
+lineOpacity = d => selectedCard == null ? 0.7 : isSel(d) ? 0.9 : 0.15
+pinnedCard = filtered.find(isSel) ?? (filtered.length === 1 ? filtered[0] : null)
+
+// Ring + label drawn on top of a chart's dots for the selected card.
+selectionMarks = (rows, x, y, label = true) => {
+  const sel = rows.filter(isSel);
+  return [
+    Plot.dot(sel, {x, y, r: 9, fill: "none", stroke: "var(--bs-body-color)", strokeWidth: 2.5}),
+    label ? Plot.text(sel, {x, y, text: "card_name", dy: -16, fontWeight: 600,
+                            stroke: "var(--bs-body-bg)", strokeWidth: 4,
+                            fill: "var(--bs-body-color)"}) : null
+  ];
+}
+
+
 orCell = x => x == null
   ? htl.html`<span style="opacity: 0.5;">—</span>`
   : htl.html`${x.toFixed(2)}`
@@ -302,45 +324,18 @@ orCell = x => x == null
 
 ```{ojs}
 //| output: false
-import {fitPlot, truncate, dataTable} from "./charts.js"
+import {fitPlot, withCardPreview, cardPreview, onPick, truncate, dataTable} from "./charts.js"
 ```
 
 # Main Content
 
-## Row {height="14%"}
-
-```{ojs}
-//| padding: 0
-// Wraps to two per row on phones.
-isShrunk
-  ? html`<div style="display: flex; flex-wrap: wrap; gap: 8px;">
-  ${kpi("Cards shown", filtered.length, `of ${n_cards} fitted`)}
-  ${kpi("Interval excludes 1", nSigRaw, "95%, after shrinkage")}
-  ${kpi("Own data kept",
-        `${Math.round(100 * (d3.median(filtered, d => d.shrinkage_weight) ?? 0))}%`,
-        "median; rest pulled to group average")}
-  ${kpi("Median lift", `${medianLift > 0 ? "+" : ""}${medianLift.toFixed(1)}%`,
-        "win rate, current selection")}
-  ${kpi("Cards in a group", filtered.filter(d => d.group_name != null).length,
-        "pulled to their group's average")}
-</div>`
-  : html`<div style="display: flex; flex-wrap: wrap; gap: 8px;">
-  ${kpi("Cards shown", filtered.length, `of ${n_cards} fitted`)}
-  ${kpi("p < 0.05", nSigRaw, "unadjusted")}
-  ${kpi("FDR significant", nSigFdr, "Benjamini-Hochberg")}
-  ${kpi("Median lift", `${medianLift > 0 ? "+" : ""}${medianLift.toFixed(1)}%`,
-        "win rate, current selection")}
-  ${kpi("Median decks", medianDecks ?? "—", "per card, current selection")}
-</div>`
-```
-
-## Row {height="46%"}
+## Row {height="50%"}
 
 ```{ojs}
 //| title: "Effect Size: Top 25 Cards by |coefficient| (odds ratio, 95% CI)"
 forestData.length === 0
   ? html`<p class="text-muted">No estimable cards match the current filters.</p>`
-  : fitPlot(Plot, (width, height) => ({
+  : linked(fitPlot(Plot, (width, height) => ({
       width,
       // Fill the card, but keep rows readable; the card scrolls if they need more.
       height: Math.max(height, forestData.length * 18 + 60),
@@ -375,12 +370,13 @@ forestData.length === 0
           x2: "hi",
           stroke: sigOf,
           strokeWidth: 2,
-          strokeOpacity: 0.7
+          strokeOpacity: lineOpacity
         }),
         Plot.dot(forestData, {
           y: "card_name",
           x: "odds_ratio",
           fill: sigOf,
+          fillOpacity: dotOpacity,
           r: 5,
           stroke: "var(--bs-body-bg)",
           strokeWidth: 1,
@@ -395,10 +391,12 @@ forestData.length === 0
             ...chanceChannel,
             "CI clipped": d => d.clipped ? "yes" : "no"
           },
-          tip: {format: {x: false, y: false, fill: false, r: false}}
-        })
+          tip: {format: {x: false, y: false, fill: false, r: false, fillOpacity: false}}
+        }),
+        // The name is already on the axis, so no label here.
+        ...selectionMarks(forestData, "odds_ratio", "card_name", false)
       ]
-    }))
+    })))
 ```
 
 ```{ojs}
@@ -408,7 +406,7 @@ estimable.length === 0
   : isShrunk
   // How far each card was pulled: compare the axis ranges. Small dots (few
   // decks) sit near 0 on y whatever their raw lift; big dots keep more of it.
-  ? fitPlot(Plot, (width, height) => ({
+  ? linked(fitPlot(Plot, (width, height) => ({
       width,
       height,
       marginLeft: 60,
@@ -425,7 +423,7 @@ estimable.length === 0
           y: "lift_pct",
           r: "n_decks",
           fill: sigOf,
-          fillOpacity: 0.75,
+          fillOpacity: dotOpacity,
           stroke: "var(--bs-body-bg)",
           strokeWidth: 0.5,
           channels: {
@@ -435,11 +433,12 @@ estimable.length === 0
             "Own data kept": d => `${Math.round(100 * d.shrinkage_weight)}%`,
             ...chanceChannel
           },
-          tip: {format: {x: ".1f", y: ".1f", r: false, fill: false}}
-        })
+          tip: {format: {x: ".1f", y: ".1f", r: false, fill: false, fillOpacity: false}}
+        }),
+        ...selectionMarks(estimable, "raw_lift_pct", "lift_pct")
       ]
-    }))
-  : fitPlot(Plot, (width, height) => ({
+    })))
+  : linked(fitPlot(Plot, (width, height) => ({
       width,
       height,
       marginLeft: 60,
@@ -464,7 +463,7 @@ estimable.length === 0
           r: "n_games",
           fill: d => d.sig_fdr ? "FDR significant"
             : d.sig_raw ? "p < 0.05" : "Not significant",
-          fillOpacity: 0.75,
+          fillOpacity: dotOpacity,
           stroke: "var(--bs-body-bg)",
           strokeWidth: 0.5,
           channels: {
@@ -472,13 +471,16 @@ estimable.length === 0
             Games: "n_games",
             Lift: d => d.lift_pct == null ? "—" : `${d.lift_pct.toFixed(1)}%`
           },
-          tip: {format: {x: ".3f", y: false, r: false, fill: false}}
-        })
+          tip: {format: {x: ".3f", y: false, r: false, fill: false, fillOpacity: false}}
+        }),
+        ...selectionMarks(estimable, "coef", "neg_log10_p")
       ]
-    }))
+    })))
 ```
 
-## Row {height="40%"}
+## Row {height="50%"}
+
+### Column {width="78%"}
 
 ```{ojs}
 //| title: "Detailed Estimates (pooled across all seasons)"
@@ -533,6 +535,27 @@ dataTable(Inputs, filtered, {
 }, {
   title: "card_name",
   subtitle: isShrunk ? "group_name" : null,
-  keys: isShrunk ? ["lift_pct", "p_better", "n_games"] : ["lift_pct", "n_games", "p_adj"]
+  keys: isShrunk ? ["lift_pct", "p_better", "n_games"] : ["lift_pct", "n_games", "p_adj"],
+  onClick: pin,
+  onHover: d => previewPanel.show(d),
+  highlight: isSel
+})
+```
+
+### Column {width="22%"}
+
+```{ojs}
+//| title: "Card Preview"
+previewPanel = cardPreview({
+  fallback: () => pinnedCard,
+  hint: "Hover a card to preview it. Click it to select it in both charts and the table.",
+  info: d => htl.html`
+    <div style="font-weight: 600;">${d.card_name}${isSel(d) ? " (selected)" : ""}</div>
+    <div>${isShrunk ? "Shrunk lift" : "Win rate lift"} ${liftCell(d.lift_pct)}</div>
+    ${isShrunk && d.p_better != null ? htl.html`<div>Chance it helps ${chanceCell(d.p_better)}</div>` : ""}
+    <div>OR ${orCell(d.odds_ratio)} (95% CI ${orCell(d.ci_lower)} – ${orCell(d.ci_upper)})</div>
+    ${!isShrunk ? htl.html`<div>p ${pCell(d.p)} · FDR ${pCell(d.p_adj)}</div>` : ""}
+    <div style="opacity: 0.8;">${d.n_decks ?? "—"} decks · ${d.n_games ?? "—"} games</div>
+    ${d.group_name ? htl.html`<div style="opacity: 0.8;">Group: ${d.group_name}</div>` : ""}`
 })
 ```
