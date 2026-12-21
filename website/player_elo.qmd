@@ -197,7 +197,15 @@ body.quarto-dark #pf-search::placeholder { color: rgba(222, 216, 200, 0.6); }
       Plotly.relayout(el, {"xaxis.nticks": Math.max(2, Math.floor(el.clientWidth / 90))});
       Plotly.Plots.resize(el);
     }
-    window.addEventListener("resize", fit);
+    // Refit whenever the chart's container changes size, not only on window
+    // resize: on phones the layout settles (sidebar collapses, card sizes)
+    // after Plotly first draws, which left the chart wider than its card.
+    let pending = false;
+    new ResizeObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; fit(); });
+    }).observe(el.parentElement);
     fit();
 
     apply();
@@ -277,10 +285,12 @@ for y in (1200, 1100, 900, 800):
         line_dash="dot",
         line_color="rgba(0,0,0,0.2)",
         line_width=2,
-        annotation_text=f"ELO = {y}",
+        # Colour goes in the text, not annotation_font_color: a per-label font
+        # makes Plotly misplace the label past the plot's right edge, where it
+        # gets cut off on phones.
+        annotation_text=f'<span style="color:#808080">ELO = {y}</span>',
         annotation_position="top right",
         annotation_xshift=-25,
-        annotation_font_color="rgba(128,128,128,0.9)"
     )
 
 _ = fig.update_layout(

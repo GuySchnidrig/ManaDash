@@ -251,6 +251,10 @@ isSel = d => d.card_name === selectedCard
 // Card the preview panel shows when nothing is hovered: the selected card, or
 // the only card left when the filters (e.g. the search) narrow it to one.
 pinnedCard = filtered.find(isSel) ?? (filtered.length === 1 ? filtered[0] : null)
+// Previewed when nothing is hovered or selected: the best-performing card among
+// the current filters, ranked like the Underrated list (adjusted win rate, or
+// for one season how far the raw rate beats luck), so small samples don't win.
+defaultCard = d3.greatest(plotted.filter(d => scoreOf(d) != null), scoreOf) ?? null
 
 dotOpacity = d => selectedCard == null ? 0.75 : isSel(d) ? 0.95 : 0.15
 
@@ -387,9 +391,10 @@ plotted.length === 0
 // lists or a table row shows it here; otherwise it shows the selected card.
 previewPanel = cardPreview({
   fallback: () => pinnedCard,
+  initial: () => defaultCard,
   hint: "Hover a card to preview it. Click it to select it in both charts and the table.",
-  info: d => htl.html`
-    <div style="font-weight: 600;">${frontName(d.card_name)}${isSel(d) ? " (selected)" : ""}</div>
+  info: (d, {initial}) => htl.html`
+    <div style="font-weight: 600;">${frontName(d.card_name)}${isSel(d) ? " (selected)" : initial ? " (best win rate)" : ""}</div>
     <div>${rateText(d)}</div>
     <div>Played ${d.mainboard_rate == null ? "—" : pct(d.mainboard_rate)} when opened</div>
     <div style="opacity: 0.8;">${playedText(d)} · ${d.games_played ?? 0} games</div>
