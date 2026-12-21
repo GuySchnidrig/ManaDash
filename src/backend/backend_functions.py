@@ -141,8 +141,13 @@ def card_image_src(names, ids=None):
         meta = pd.read_csv(path)
         url = meta["image_url"]
         if "local_path" in meta.columns:
-            local = meta["local_path"].fillna("").astype(str).str.strip()
-            url = url.where(local == "", local)
+            # Use the mirrored copy only if the file is really there, so a
+            # checkout without downloaded images still falls back to the CDN.
+            local = meta["local_path"].astype(object).fillna("").astype(str).str.strip()
+            present = local.map(
+                lambda p: p != "" and os.path.exists(os.path.join(ROOT_DIR, "website", p))
+            )
+            url = url.where(~present, local)
         lookup = dict(zip(meta["card_name"], url))
         src = names.map(lookup).astype(object)
     if ids is not None:

@@ -5,7 +5,18 @@ format:
     scrolling: true
     include-before-body:
         text: |
+            <link rel="preconnect" href="https://cards.scryfall.io">
             <style>
+            /* Reserve a card-shaped grey placeholder while an image downloads,
+               so stacks keep their layout and the alt text never shows. */
+            .card-stack img,
+            .deck-spoiler img {
+                aspect-ratio: 488 / 680;
+                background: rgba(127, 127, 127, 0.25);
+                color: transparent;
+                font-size: 0;
+            }
+
             #quarto-dashboard-header {
                 display: none !important;
             }
@@ -506,6 +517,29 @@ showCard = {
 
 ```{ojs}
 //| output: false
+// Card <img> that retries a failed load once. No api.scryfall.com fallback:
+// that endpoint is rate limited (~10 req/s), and a deck's worth of failures
+// would burst past it.
+cardImg = c => {
+  const img = document.createElement("img");
+  const src = c.image_src ?? "";
+  const sources = [
+    src,
+    `${src}${src.includes("?") ? "&" : "?"}retry=1`,
+  ];
+  let attempt = 0;
+  img.addEventListener("error", () => {
+    if (++attempt < sources.length) {
+      setTimeout(() => { img.src = sources[attempt]; }, 500 * attempt);
+    }
+  });
+  img.src = sources[0];
+  img.alt = c.card_name;
+  img.title = c.card_name;
+  img.addEventListener("click", () => showCard(c));
+  return img;
+}
+
 // CubeCobra-style layout: shared CMC columns, creatures on top,
 // everything else (lands in column 0) below.
 WIDE_KEYS = ["0", "1", "2", "3", "4", "5", "6", "7+"]
@@ -537,15 +571,7 @@ cmcRow = (cards, layout, withHeader) => {
 
     const stack = document.createElement("div");
     stack.className = "card-stack";
-    for (const c of group) {
-      const img = document.createElement("img");
-      img.src = c.image_src;
-      img.alt = c.card_name;
-      img.title = c.card_name;
-      img.loading = "lazy";
-      img.addEventListener("click", () => showCard(c));
-      stack.appendChild(img);
-    }
+    for (const c of group) stack.appendChild(cardImg(c));
 
     column.appendChild(stack);
     row.appendChild(column);
@@ -594,11 +620,8 @@ deckSpoiler = cards => {
     const grid = document.createElement("div");
     grid.className = "deck-spoiler";
     for (const c of [...group].sort(byCmc)) {
-      const img = document.createElement("img");
-      img.src = c.image_src;
-      img.alt = c.card_name;
+      const img = cardImg(c);
       img.loading = "lazy";
-      img.addEventListener("click", () => showCard(c));
       grid.appendChild(img);
     }
     root.appendChild(grid);

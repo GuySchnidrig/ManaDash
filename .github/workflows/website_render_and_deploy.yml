@@ -35,8 +35,17 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Refresh card metadata
-        run: uv run python -m src.backend.card_images
+      # Card images are served from the site itself. The cache carries them
+      # between runs, so only cards new since the last deploy are downloaded.
+      - name: Restore card images
+        uses: actions/cache@v4
+        with:
+          path: website/images/cards
+          key: card-images-${{ github.run_id }}
+          restore-keys: card-images-
+
+      - name: Refresh card metadata and download images
+        run: uv run python -m src.backend.card_images --download-images
 
       - name: Render Quarto site
         run: uv run quarto render website

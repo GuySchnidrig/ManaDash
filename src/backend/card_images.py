@@ -9,7 +9,8 @@ cached pass over the *unique* cards in `drafted_decks`:
   * writes `data/card_metadata.csv`, and only fetches names missing from it, so
     re-runs after a new draft cost one or two requests
   * image URLs point at `cards.scryfall.io` (their CDN, fine to hotlink);
-    `--download-images` mirrors them locally instead
+    `--download-images` mirrors them into website/images/cards/ so the site
+    serves them itself (CI does this on deploy; the folder is gitignored)
 
 Usage:
     python -m src.backend.card_images              # refresh metadata cache
@@ -44,7 +45,9 @@ ROOT_DIR = os.path.dirname(DATA_DIR)
 
 COLLECTION_URL = "https://api.scryfall.com/cards/collection"
 CACHE_PATH = os.path.join(DATA_DIR, "card_metadata.csv")
-IMAGE_DIR = os.path.join(ROOT_DIR, "images", "cards")
+# Inside the Quarto project, so `resources: images/cards/*.jpg` in
+# website/_quarto.yml copies them into the built site.
+IMAGE_DIR = os.path.join(ROOT_DIR, "website", "images", "cards")
 
 # Scryfall's collection endpoint caps at 75 identifiers per request.
 BATCH_SIZE = 75
