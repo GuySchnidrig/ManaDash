@@ -76,3 +76,19 @@ svg[class^="plot-"] {
   }
 }
 
+
+// Sidebar collapse arrow (filter sidebars, e.g. Players, ELO): bslib draws it in
+// the sidebar text colour, which comes out near-black here.
+.bslib-sidebar-layout > .collapse-toggle {
+  color: #ded8c8;
+
+  &:hover,
+  &:focus {
+    color: #F1E6B2;
+  }
+
+  > .collapse-icon {
+    opacity: 1;
+    fill: currentColor;
+  }
+}

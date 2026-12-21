@@ -16,4 +16,15 @@
     toolbar.prepend(button);
   }
 })();
+
+// Phones: tabsets are one sideways-scrolling row (custom.scss). Keep the
+// tapped tab fully in view inside that row, without scrolling the page.
+document.addEventListener("shown.bs.tab", e => {
+  const tab = e.target, row = tab.closest(".nav-tabs");
+  if (!row || row.scrollWidth <= row.clientWidth) return;
+  const t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+  if (t.left < r.left || t.right > r.right - 40) {
+    row.scrollBy({left: t.left - r.left - (r.width - t.width) / 2, behavior: "smooth"});
+  }
+});
 </script>

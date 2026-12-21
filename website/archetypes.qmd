@@ -194,14 +194,17 @@ barChart(archetypeCountsData, {
 
 ```{ojs}
 //| title: "Win Rate Lift vs. Field Average"
-barChart(archetypeStrengthData, {
-  x: "archetype",
-  y: "archetype_win_rate_lift_pct",
-  yLabel: "Lift (% points)",
-  colors: archetype_color_map,
-  rule: 0,
-
-})
+archetypeStrengthData.some(d => d.season_id === season)
+  ? barChart(archetypeStrengthData, {
+      x: "archetype",
+      y: "archetype_win_rate_lift_pct",
+      yLabel: "Lift (% points)",
+      colors: archetype_color_map,
+      rule: 0,
+    })
+  : html`<div style="height:100%;min-height:200px;display:flex;align-items:center;justify-content:center;text-align:center;opacity:0.6;">
+      This chart is only available for “Season-All”.
+    </div>`
 ```
 
 ## Column {height="50%"}

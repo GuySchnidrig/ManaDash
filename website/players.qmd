@@ -140,6 +140,64 @@ most_played_cards = pick(
     top_cards_by_player(get_data("drafted_decks")),
     ["season_id", "player", "rank", "card_name", "pick_count"],
 )
+# --- signature_cards: cards a player decks far more often than everyone else.
+# Per scope (one season, or all seasons): the player's pick rate (share of their
+# decks with the card) minus the field's (share of all other players' decks
+# with it), in percentage points. Needs MIN_SIG_PICKS picks so one-offs don't
+# dominate.
+TOP_SIGNATURE = 10
+MIN_SIG_PICKS = 2
+
+
+def signature_cards_by_player(df, n=TOP_SIGNATURE):
+    decks = df.dropna(subset=["card_name"]).drop_duplicates(["deck_id", "card_name"])
+
+    def _sig(keys):
+        scope = keys[:-1]                      # keys without "player"
+        n_decks = decks.groupby(keys)["deck_id"].nunique().rename("player_decks")
+        tot_decks = decks.groupby(scope)["deck_id"].nunique().rename("all_decks") if scope \
+            else pd.Series({"_": decks["deck_id"].nunique()}, name="all_decks")
+        picks = decks.groupby(keys + ["card_name"])["deck_id"].nunique().rename("picks").reset_index()
+        all_picks = decks.groupby(scope + ["card_name"])["deck_id"].nunique().rename("all_picks").reset_index()
+        out = picks.merge(n_decks.reset_index(), on=keys).merge(all_picks, on=scope + ["card_name"])
+        if scope:
+            out = out.merge(tot_decks.reset_index(), on=scope)
+        else:
+            out["all_decks"] = int(tot_decks.iloc[0])
+        out = out[out["picks"] >= MIN_SIG_PICKS]
+        out["player_rate"] = out["picks"] / out["player_decks"]
+        field_decks = (out["all_decks"] - out["player_decks"]).clip(lower=1)
+        out["field_rate"] = (out["all_picks"] - out["picks"]) / field_decks
+        out["lift_pp"] = 100 * (out["player_rate"] - out["field_rate"])
+        out = out.sort_values(keys + ["lift_pp"], ascending=[True] * len(keys) + [False])
+        out["rank"] = out.groupby(keys).cumcount() + 1
+        return out[out["rank"] <= n]
+
+    all_seasons = _sig(["player"])
+    all_seasons["season_id"] = "Season-All"
+    return pd.concat([all_seasons, _sig(["season_id", "player"])], ignore_index=True)
+
+
+signature_cards = pick(
+    signature_cards_by_player(get_data("drafted_decks")),
+    ["season_id", "player", "rank", "card_name", "picks", "player_decks",
+     "player_rate", "field_rate", "lift_pp"],
+)
+
+
+# --- deck_colours: one row per deck with its colour identity (e.g. "UB").
+deck_colours = pick(
+    get_data("drafted_decks").drop_duplicates("deck_id"),
+    ["season_id", "player", "deck_id", "deck_color_short"],
+)
+deck_colours["deck_color_short"] = deck_colours["deck_color_short"].fillna("C")
+
+
+# --- player_elo: rating after each draft (last match of the draft).
+_elo = get_player_elo().sort_values(["season_id", "draft_id", "matches_played"])
+_elo = _elo.groupby(["season_id", "draft_id", "player"], as_index=False).last()
+player_elo = pick(_elo, ["season_id", "draft_id", "player", "elo"])
+
 power_pieces = pick(
     get_power_pieces_by_player(),
     ["season_id", "player", "drafts_played", "seasons_played", "power_count",
@@ -210,6 +268,20 @@ tables = [
     player_card_winrate,
 ]
 
+# Card image per card name, for the card preview (card_metadata.csv, else
+# Scryfall by the card's id).
+_named = (get_data("drafted_decks")[["card_name", "scryfallId"]]
+          .dropna(subset=["card_name"]).drop_duplicates("card_name"))
+# Keyed by front name: double-faced / split cards ("A // B") show as just "A".
+front_name = lambda s: s.astype(str).str.split(" // ").str[0]
+card_images = {}
+for name, src in zip(front_name(_named["card_name"]),
+                     card_image_src(_named["card_name"], _named["scryfallId"])):
+    if src:
+        card_images.setdefault(name, src)
+for _df in (most_played_cards, player_card_winrate, signature_cards):
+    _df["card_name"] = front_name(_df["card_name"])
+
 players = sorted(decks_with_standings["player"].dropna().unique())
 
 # 'Season-All' is a precomputed aggregate row in the source data; pin it first.
@@ -233,6 +305,10 @@ ojs_define(
     player_card_winrate=player_card_winrate,
     archetype_color_map=archetype_color_map,
     decktype_color_map=decktype_color_map,
+    card_images=card_images,
+    signature_cards=signature_cards,
+    deck_colours=deck_colours,
+    player_elo=player_elo,
 )
 ```
 
@@ -265,6 +341,9 @@ powerPiecePicksData = transpose(power_piece_picks)
 archetypeWinrateData = transpose(player_archetype_winrate)
 decktypeWinrateData = transpose(player_decktype_winrate)
 cardWinrateData = transpose(player_card_winrate)
+signatureData = transpose(signature_cards)
+deckColoursData = transpose(deck_colours)
+eloData = transpose(player_elo)
 ```
 
 ```{ojs}
@@ -284,9 +363,36 @@ num = d => (d == null || isNaN(d)) ? "" : d3.format(".2f")(d)
 
 ```{ojs}
 //| output: false
+// ---- Card preview --------------------------------------------------------------
+// Hovering a card row (Most Played, Power Cards, Card Winrate) shows the card
+// in the preview; clicking selects it (highlighted in the tables, kept in the
+// preview; click again to clear). With nothing selected the preview shows the
+// player's top signature card.
+mutable selectedCard = null
+pickCard = d => { mutable selectedCard = d && d.card_name !== selectedCard ? d.card_name : null; }
+isSel = d => d.card_name === selectedCard
+withImage = d => d && {...d, image_src: card_images[d.card_name] ?? null}
+// Shown when nothing is selected: the player's #1 signature card, or the #1
+// most played card if they have no signature cards (too few drafts).
+topCard = forSelection(signatureData).find(d => d.rank === 1)
+  ?? forSelection(mostPlayedCardsData).find(d => d.rank === 1) ?? null
+// Options that hook a card table up to the preview. (A block, not a
+// parenthesised object literal: Quarto's OJS drops that form silently.)
+cardRows = {
+  return {
+    onClick: pickCard,
+    onHover: d => previewPanel.show(withImage(d)),
+    highlight: isSel
+  };
+}
+```
+
+
+```{ojs}
+//| output: false
 // Sorts descending by `y`, optionally keeps the top `top` rows, and draws a bar
 // chart. `rule` adds the 50% reference line.
-import {fitPlot, barOptions, dataTable} from "./charts.js"
+import {fitPlot, barOptions, dataTable, cardPreview} from "./charts.js"
 
 function barChart(data, {x, y, yLabel, colors, top, rule = false, yMin} = {}) {
   const rows = data
@@ -301,8 +407,17 @@ function barChart(data, {x, y, yLabel, colors, top, rule = false, yMin} = {}) {
 
 ```{ojs}
 //| output: false
+// The sidebar already picks the player and season, so tables leave those
+// columns out (and any column that is empty for every row).
+HIDDEN_COLS = new Set(["season_id", "player", "player_id"])
+function shownCols(rows) {
+  const keys = Object.keys(rows[0] ?? {});
+  return keys.filter(c => !HIDDEN_COLS.has(c) && rows.some(d => d[c] != null));
+}
+
 // Replaces the Dash DataTable: a search box plus a sortable, paged table.
 function searchTable(rows, options = {}, phone = {}) {
+  options = {columns: shownCols(rows), ...options};
   const search = Inputs.search(rows, {placeholder: "Filter rows…"});
   const out = document.createElement("div");
 
@@ -329,8 +444,33 @@ function searchTable(rows, options = {}, phone = {}) {
 ```
 
 
-### Column {height="100%"}
-### Row {height="100%"}
+## Row {height="12%"}
+
+```{ojs}
+//| padding: 0
+// Player summary for the chosen season (was the "Player Statistics Overview"
+// tab). Wraps onto more lines on narrow screens.
+{
+  const d = forSelection(playerStatsData)[0];
+  if (!d) return html`<p class="text-muted">No drafts for this player and season.</p>`;
+  const tile = (label, value, note = "") => html`<div class="stat-tile">
+    <div class="stat-tile-label">${label}</div>
+    <div class="stat-tile-value">${value}</div>
+    <div class="stat-tile-note">${note}</div>
+  </div>`;
+  const winShare = d.games_played ? `${Math.round(100 * d.total_wins / d.games_played)}% of drafts` : "";
+  return html`<div class="stat-tiles">
+    ${tile("Drafts", d.games_played, "attended")}
+    ${tile("Drafts won", d.total_wins, winShare)}
+    ${tile("Points", d.total_points, `${num(d.avg_points_per_draft)} per draft`)}
+    ${tile("Game win %", pctRaw(d.average_gwp), `opp. ${pctRaw(d.average_ogp)}`)}
+    ${tile("Opp. match win %", pctRaw(d.average_omp), "strength of schedule")}
+    ${tile("Favourite archetype", d.most_common_archetype ?? "—", d.most_common_decktype ?? "")}
+  </div>`;
+}
+```
+
+## Row {height="41%"}
 
 ```{ojs}
 //| title: "Archetypes"
@@ -342,8 +482,6 @@ barChart(forSelection(archetypeCountsData), {
 })
 ```
 
-
-
 ```{ojs}
 //| title: "Decktypes"
 barChart(forSelection(decktypeCountsData), {
@@ -354,66 +492,52 @@ barChart(forSelection(decktypeCountsData), {
 })
 ```
 
+## Row {height="47%"}
 
-
-### Column {height="100%"}
-## Row {.tabset}
-
-```{ojs}
-//| title: "Player Statistics Overview"
-searchTable(forSelection(playerStatsData), {
-  header: {
-    season_id: "Season",
-    player: "Player",
-    games_played: "Drafts Attended",
-    total_wins: "Drafts Won",
-    total_points: "Total Points",
-    avg_points_per_draft: "Average Points",
-    most_common_archetype: "Most Common Archetype",
-    most_common_decktype: "Most Common Decktype",
-    average_omp: "Average OMP",
-    average_gwp: "Average GWP",
-    average_ogp: "Average OGP"
-  },
-  format: {
-    avg_points_per_draft: num,
-    average_omp: pctRaw,
-    average_gwp: pctRaw,
-    average_ogp: pctRaw
-  }
-}, {
-  title: "player",
-  subtitle: "season_id",
-  keys: ["avg_points_per_draft", "games_played", "total_wins", "total_points"]
-})
-```
-
+### Column {width="75%" .tabset}
 
 ```{ojs}
-//| title: "Player Versus Overview"
-searchTable(forSelection(playerVsData), {
-  header: {
-    season_id: "Season",
-    player: "Player",
-    opponent: "Opponent",
-    games_played_vs: "Games Played VS",
-    games_won_vs: "Games Won VS",
-    game_win_rate_vs: "Game Win Rate",
-    matches_played_vs: "Matches Played",
-    matches_won_vs: "Matches Won",
-    match_win_rate_vs: "Match Win Rate"
-  },
-  format: {
-    game_win_rate_vs: pct,
-    match_win_rate_vs: pct
-  }
-}, {
-  title: d => `vs ${d.opponent}`,
-  subtitle: d => `${d.player} · ${d.season_id}`,
-  keys: ["match_win_rate_vs", "game_win_rate_vs", "matches_played_vs"]
-})
-```
+//| title: "Colours"
+// How often this player's decks include each colour (bars) next to everyone
+// else's decks (ticks), plus their most played colour combinations.
+{
+  const inScope = d => season === "Season-All" || d.season_id === season;
+  const mine = deckColoursData.filter(d => d.player === player && inScope(d));
+  const others = deckColoursData.filter(d => d.player !== player && inScope(d));
+  if (mine.length === 0) return html`<p class="text-muted">No decks for this selection.</p>`;
 
+  const COLOURS = [["W", "White", "#f0e6c0"], ["U", "Blue", "#4a8fd0"], ["B", "Black", "#5a5560"],
+                   ["R", "Red", "#d9534f"], ["G", "Green", "#4caf6a"]];
+  const share = (decks, c) => decks.filter(d => d.deck_color_short.includes(c)).length / Math.max(1, decks.length);
+  const rows = COLOURS.map(([c, name, hex]) => ({colour: name, hex, mine: share(mine, c), field: share(others, c)}));
+  const combos = d3.rollups(mine, v => v.length, d => d.deck_color_short)
+    .sort((a, b) => d3.descending(a[1], b[1])).slice(0, 6);
+
+  const chart = fitPlot(Plot, (width, height) => ({
+    width,
+    height,
+    marginLeft: 50,
+    marginBottom: 35,
+    x: {label: null, domain: rows.map(d => d.colour)},
+    y: {label: "Share of decks", grid: true, tickFormat: ".0%", domain: [0, 1]},
+    marks: [
+      Plot.barY(rows, {x: "colour", y: "mine", fill: "hex", stroke: "var(--bs-body-color)",
+                       strokeOpacity: 0.3, tip: {format: {fill: false, y: ".0%"}},
+                       channels: {"Everyone else": d => `${Math.round(100 * d.field)}%`}}),
+      // Light halo under the line so it shows on the Black bar too.
+      Plot.tickY(rows, {x: "colour", y: "field", stroke: "var(--bs-body-bg)", strokeWidth: 6}),
+      Plot.tickY(rows, {x: "colour", y: "field", stroke: "var(--bs-body-color)", strokeWidth: 2.5})
+    ]
+  }));
+  return html`<div class="fit-plot-wrap">
+    <div style="font-size: 13px;">
+      ${mine.length} decks · bars: this player · line: everyone else ·
+      top combinations: ${combos.map(([c, n]) => `${c} ×${n}`).join(", ")}
+    </div>
+    ${chart}
+  </div>`;
+}
+```
 
 
 ```{ojs}
@@ -424,9 +548,8 @@ searchTable(forSelection(playerVsData), {
   // Shrink to the widest card name instead of spanning the whole card.
   return dataTable(Inputs, forSelection(mostPlayedCardsData), {
     layout: "auto",
+    columns: ["rank", "card_name", "pick_count"],
     header: {
-      season_id: "Season",
-      player: "Player",
       rank: "Rank",
       card_name: "Card Name",
       pick_count: "Pick Count"
@@ -434,106 +557,43 @@ searchTable(forSelection(playerVsData), {
   }, {
     title: d => `${d.rank}. ${d.card_name}`,
     keys: ["pick_count"],
+    ...cardRows,
     tableStyle: {maxHeight: "none", width: "max-content", maxWidth: "100%"}
   });
 }
 ```
 
-
-
 ```{ojs}
-//| title: "Power Cards"
-// Summary row on top, then all power pieces with how often each was picked.
-// Both are short, so no search box and no max-height (see Most Played Cards).
+//| title: "Signature Cards"
+// Cards this player decks far more often than everyone else (same season):
+// their pick rate minus the field's, at least 2 picks.
 {
-  const tableStyle = {maxHeight: "none", width: "max-content", maxWidth: "100%"};
-
-  const summary = dataTable(Inputs, forSelection(powerPiecesData), {
+  const rows = forSelection(signatureData);
+  if (rows.length === 0) return html`<p class="text-muted">Not enough drafts for signature cards.</p>`;
+  return dataTable(Inputs, rows, {
     layout: "auto",
+    columns: ["rank", "card_name", "picks", "player_rate", "field_rate", "lift_pp"],
     header: {
-      season_id: "Season",
-      player: "Player",
-      drafts_played: "Drafts Played",
-      seasons_played: "Seasons Played",
-      power_count: "Power Pieces",
-      avg_power_per_draft: "Avg per Draft",
-      most_picked_power_card: "Most Picked Power",
-      most_picked_power_count: "Times Picked"
+      rank: "Rank",
+      card_name: "Card Name",
+      picks: "Decks",
+      player_rate: "Their rate",
+      field_rate: "Everyone else",
+      lift_pp: "Difference"
     },
-    format: {avg_power_per_draft: num}
+    format: {
+      player_rate: pct,
+      field_rate: pct,
+      lift_pp: x => `+${x.toFixed(0)} pp`
+    }
   }, {
-    title: "player",
-    subtitle: "season_id",
-    keys: ["power_count", "avg_power_per_draft", "most_picked_power_card"],
-    tableStyle
+    title: d => `${d.rank}. ${d.card_name}`,
+    keys: ["lift_pp", "player_rate", "field_rate"],
+    ...cardRows,
+    tableStyle: {maxHeight: "none", width: "max-content", maxWidth: "100%"}
   });
-
-  const picks = dataTable(Inputs, forSelection(powerPiecePicksData), {
-    layout: "auto",
-    columns: ["card_name", "pick_count"],
-    header: {card_name: "Power Piece", pick_count: "Times Picked"}
-  }, {title: "card_name", keys: ["pick_count"], tableStyle});
-  picks.style.marginTop = "1.5rem";
-
-  return html`<div>${summary}${picks}</div>`;
 }
 ```
-
-
-
-```{ojs}
-//| title: "Archetype Winrates"
-searchTable(forSelection(archetypeWinrateData), {
-  header: {
-    season_id: "Season",
-    player: "Player",
-    archetype: "Archetype",
-    archtype: "Archetype",
-    games_won: "Games Won",
-    games_played: "Games Played",
-    game_win_rate: "Game Win Rate",
-    matches_played: "Matches Played",
-    matches_won: "Matches Won",
-    match_win_rate: "Match Win Rate"
-  },
-  format: {
-    game_win_rate: pct,
-    match_win_rate: pct
-  }
-}, {
-  title: d => d.archetype ?? d.archtype,
-  subtitle: d => `${d.player} · ${d.season_id}`,
-  keys: ["game_win_rate", "games_played", "match_win_rate"]
-})
-```
-
-
-
-```{ojs}
-//| title: "Decktype Winrates"
-searchTable(forSelection(decktypeWinrateData), {
-  header: {
-    season_id: "Season",
-    player: "Player",
-    decktype: "Decktype",
-    games_won: "Games Won",
-    games_played: "Games Played",
-    game_win_rate: "Game Win Rate",
-    matches_played: "Matches Played",
-    matches_won: "Matches Won",
-    match_win_rate: "Match Win Rate"
-  },
-  format: {
-    game_win_rate: pct,
-    match_win_rate: pct
-  }
-}, {
-  title: "decktype",
-  subtitle: d => `${d.player} · ${d.season_id}`,
-  keys: ["game_win_rate", "games_played", "match_win_rate"]
-})
-```
-
 
 ```{ojs}
 //| title: "Card Winrate Per Season"
@@ -556,7 +616,156 @@ searchTable(forSelection(cardWinrateData), {
   }
 }, {
   title: "card_name",
-  subtitle: d => `${d.player} · ${d.season_id}`,
-  keys: ["game_win_rate", "games_played", "match_win_rate"]
+  keys: ["game_win_rate", "games_played", "match_win_rate"],
+  ...cardRows
+})
+```
+
+```{ojs}
+//| title: "Power Cards"
+// Summary (as a short stat list) on the left, every power piece with how often
+// it was picked on the right, all side by side so the tab stays short.
+{
+  const tableStyle = {maxHeight: "none", width: "max-content", maxWidth: "100%"};
+
+  const d = forSelection(powerPiecesData)[0];
+  const stats = d ? [
+    ["Power pieces", d.power_count],
+    ["Avg per draft", num(d.avg_power_per_draft)],
+    ["Drafts played", d.drafts_played],
+    ["Seasons played", d.seasons_played],
+    ["Most picked", d.most_picked_power_card
+      ? `${d.most_picked_power_card} (${d.most_picked_power_count}×)` : "—"]
+  ] : [];
+  const summary = d
+    ? html`<table class="power-summary"><tbody>${stats.map(([k, v]) =>
+        html`<tr><th>${k}</th><td>${v ?? "—"}</td></tr>`)}</tbody></table>`
+    : html`<p class="text-muted">No power data for this selection.</p>`;
+
+  // The 12 pieces as two short tables next to each other (most picked first),
+  // so the tab is no taller than the other tabs.
+  const all = forSelection(powerPiecePicksData);
+  const half = Math.ceil(all.length / 2);
+  const picksTable = rows => dataTable(Inputs, rows, {
+    layout: "auto",
+    columns: ["card_name", "pick_count"],
+    header: {card_name: "Power Piece", pick_count: "Times Picked"}
+  }, {title: "card_name", keys: ["pick_count"], tableStyle, ...cardRows});
+
+  return html`<div class="power-cards">${summary}${picksTable(all.slice(0, half))}${
+    all.length > half ? picksTable(all.slice(half)) : ""}</div>`;
+}
+```
+
+```{ojs}
+//| title: "Player Versus Overview"
+searchTable(forSelection(playerVsData), {
+  header: {
+    season_id: "Season",
+    player: "Player",
+    opponent: "Opponent",
+    games_played_vs: "Games Played VS",
+    games_won_vs: "Games Won VS",
+    game_win_rate_vs: "Game Win Rate",
+    matches_played_vs: "Matches Played",
+    matches_won_vs: "Matches Won",
+    match_win_rate_vs: "Match Win Rate"
+  },
+  format: {
+    game_win_rate_vs: pct,
+    match_win_rate_vs: pct
+  }
+}, {
+  title: d => `vs ${d.opponent}`,
+  keys: ["match_win_rate_vs", "game_win_rate_vs", "matches_played_vs"]
+})
+```
+
+```{ojs}
+//| title: "Archetype & Decktype Winrates"
+// One tab for both: a toggle switches the table between archetypes and
+// decktypes. Built in one cell, since every cell in a tabset becomes a tab.
+{
+  const header = {
+    archetype: "Archetype",
+    archtype: "Archetype",
+    decktype: "Decktype",
+    games_won: "Games Won",
+    games_played: "Games Played",
+    game_win_rate: "Game Win Rate",
+    matches_played: "Matches Played",
+    matches_won: "Matches Won",
+    match_win_rate: "Match Win Rate"
+  };
+  const format = {game_win_rate: pct, match_win_rate: pct};
+  const phoneKeys = ["game_win_rate", "games_played", "match_win_rate"];
+  const views = {
+    Archetype: () => searchTable(forSelection(archetypeWinrateData), {header, format},
+      {title: d => d.archetype ?? d.archtype, keys: phoneKeys}),
+    Decktype: () => searchTable(forSelection(decktypeWinrateData), {header, format},
+      {title: "decktype", keys: phoneKeys})
+  };
+
+  const toggle = Inputs.radio(Object.keys(views), {value: "Archetype"});
+  const body = html`<div style="flex: 1; min-height: 0;"></div>`;
+  const show = () => body.replaceChildren(views[toggle.value]());
+  toggle.addEventListener("input", show);
+  show();
+  return html`<div style="display: flex; flex-direction: column; height: 100%;">
+    ${toggle}${body}</div>`;
+}
+```
+
+```{ojs}
+//| title: "ELO"
+// Rating after each draft. Season-All shows the whole history.
+{
+  const rows = eloData
+    .filter(d => d.player === player && (season === "Season-All" || d.season_id === season))
+    .sort((a, b) => d3.ascending(a.draft_id, b.draft_id))
+    .map((d, i) => ({...d, n: i + 1}));
+  if (rows.length === 0) return html`<p class="text-muted">No rated matches for this selection.</p>`;
+  const lo = Math.min(d3.min(rows, d => d.elo), 1000), hi = Math.max(d3.max(rows, d => d.elo), 1000);
+  return fitPlot(Plot, (width, height) => ({
+    width,
+    height,
+    marginLeft: 50,
+    marginBottom: 40,
+    x: {label: "Draft", ticks: Math.min(rows.length, Math.floor(width / 60)), tickFormat: "d"},
+    y: {label: "ELO", grid: true, domain: [lo - 20, hi + 20]},
+    marks: [
+      Plot.ruleY([1000], {stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6}),
+      Plot.lineY(rows, {x: "n", y: "elo", stroke: "var(--bs-primary)", strokeWidth: 2, curve: "monotone-x"}),
+      Plot.dot(rows, {
+        x: "n", y: "elo", r: 3, fill: "var(--bs-primary)",
+        channels: {Season: "season_id", Draft: "draft_id"},
+        tip: {format: {Season: true, Draft: d => String(d), x: false, y: ".0f"}}
+      })
+    ]
+  }));
+}
+```
+
+### Column {width="25%"}
+
+```{ojs}
+//| title: "Card Preview"
+// Hovered card row, else the selected card, else the player's top signature card.
+previewPanel = cardPreview({
+  fallback: () => withImage(forSelection(cardWinrateData).find(isSel)
+    ?? forSelection(mostPlayedCardsData).find(isSel)
+    ?? forSelection(powerPiecePicksData).find(isSel)
+    ?? forSelection(signatureData).find(isSel)
+    ?? topCard),
+  hint: "Hover a card in the tables to preview it. Click it to keep it here.",
+  info: d => htl.html`
+    <div style="font-weight: 600;">${d.card_name}${isSel(d) ? " (selected)" : ""}</div>
+    ${d.rank != null ? htl.html`<div>#${d.rank} ${d.lift_pp != null ? "signature card" : "most played"}</div>` : ""}
+    ${d.pick_count != null ? htl.html`<div>Picked in ${d.pick_count} drafts</div>` : ""}
+    ${d.lift_pp != null ? htl.html`<div>In ${pct(d.player_rate)} of their decks vs
+      ${pct(d.field_rate)} for everyone else (${d.lift_pp > 0 ? "+" : ""}${d.lift_pp.toFixed(0)} pp)</div>` : ""}
+    ${d.game_win_rate != null ? htl.html`<div>Game win rate ${pct(d.game_win_rate)}
+      (${d.games_played} games)</div>` : ""}
+    ${d.match_win_rate != null ? htl.html`<div>Match win rate ${pct(d.match_win_rate)}</div>` : ""}`
 })
 ```

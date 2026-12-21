@@ -1,17 +1,11 @@
 import pandas as pd
 import os
-import requests
-from collections import defaultdict
-import sqlite3
-import re
 import seaborn as sns
 import matplotlib.colors as mcolors
 
-# Define the path to your data directory
-# This file lives at src/backend/game_data.py, so go up two levels to reach repo root
+# This file lives at src/backend/backend_functions.py, so go up three levels to reach repo root
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(ROOT_DIR, 'data')
-DB_PATH = os.path.join(ROOT_DIR, 'data', 'cmdr_tracker_v2.db')
 
 # Global variable to store loaded data
 _loaded_data = {}
@@ -49,24 +43,7 @@ def get_data(table_name):
     return _loaded_data.get(table_name, pd.DataFrame())
 
 
-def get_games():
-    """Commander game data (unused now that commander is dropped, kept for reference)"""
-    try:
-        with sqlite3.connect(DB_PATH) as db:
-            query = "SELECT * FROM game_data"
-            df = pd.read_sql_query(query, db)
-    except sqlite3.Error as e:
-        print(f"An error occurred: {e}")
-        df = pd.DataFrame()
-
-    return df
-
-
 # Vintage
-
-def get_vintage_drafts():
-    """Get drafts data"""
-    return get_data('drafts')
 
 
 def get_vintage_standings():
@@ -80,25 +57,13 @@ def get_season_ranking():
 
 
 def get_vintage_decks():
-    """Get decks with player info merged"""
-    decks_df = get_data('drafted_decks')
-
-    merged = decks_df.merge(
-        decks_df[['draft_id', 'player', 'season_id']],
-        on=['draft_id', 'player', 'season_id'],
-        how='left'
-    )
-    return merged
+    """Drafted decks, one row per (deck, card)"""
+    return get_data('drafted_decks')
 
 
 def get_vs_player_game_and_match_winrate():
     """Head-to-head win rate data"""
     return get_data('vs_player_game_and_match_winrate')
-
-
-def get_most_played_card_by_player():
-    """Most played card per player"""
-    return get_data('most_played_card_by_player')
 
 
 def get_power_pieces_by_player():
@@ -161,167 +126,6 @@ def get_player_elo():
     return get_data('elo_development')
 
 
-def get_full_game_stats_table():
-    """Get comprehensive player stats with draft info"""
-    decks_df = get_data('drafted_decks')
-    standings_df = get_data('standings')
-    drafts_df = get_data('drafts')
-
-    if decks_df.empty or standings_df.empty or drafts_df.empty:
-        return pd.DataFrame()
-
-    merged = decks_df.merge(
-        standings_df,
-        on=['draft_id', 'player', 'player_id', 'season_id'],
-        how='inner'
-    ).merge(
-        drafts_df[['draft_id', 'timestamp']],
-        on='draft_id',
-        how='left'
-    )
-
-    return merged
-
-
-def get_all_cards():
-    """Get unique cards from drafted_decks"""
-    decks_df = get_data('drafted_decks')
-    if decks_df.empty:
-        return pd.DataFrame()
-
-    if 'scryfallId' in decks_df.columns and 'cardName' in decks_df.columns:
-        cards = decks_df[['scryfallId', 'cardName']].drop_duplicates()
-        cards = cards.rename(columns={
-            'scryfallId': 'card_id',
-            'cardName': 'card_name'
-        })
-        cards['cube_color_tag'] = ''
-        return cards
-    else:
-        return pd.DataFrame(columns=['card_id', 'card_name', 'cube_color_tag'])
-
-
-def fetch_card_data(name):
-    """Fetch card data from Scryfall API and return first available image URL."""
-    url = f"https://api.scryfall.com/cards/named?fuzzy={name}"
-    response = requests.get(url)
-    if response.status_code == 200:
-        data = response.json()
-
-        image_url = ""
-
-        if "image_uris" in data:
-            image_url = data["image_uris"].get("normal", "")
-        elif "card_faces" in data and len(data["card_faces"]) > 0:
-            first_face = data["card_faces"][0]
-            if "image_uris" in first_face:
-                image_url = first_face["image_uris"].get("normal", "")
-
-        return {
-            "name": data["name"],
-            "image_url": image_url,
-            "cmc": data.get("cmc", 0),
-            "is_creature": "creature" in data.get("type_line", "").lower(),
-            "is_land": "land" in data.get("type_line", "").lower(),
-        }
-
-    return None
-
-
-def get_deck_card_names(player_id, deck_id, draft_id):
-    """
-    Get all card names for a specific deck (by player + deck_id + draft_id)
-    from drafted_decks table.
-    """
-    decks_df = get_data('drafted_decks')
-
-    filtered = decks_df[
-        (decks_df['deck_id'] == deck_id) &
-        (decks_df['player_id'] == player_id) &
-        (decks_df['draft_id'] == draft_id)
-    ]
-
-    return filtered['card_name'].dropna().tolist()
-
-
-def group_cards_by_cmc(card_list):
-    """
-    Group cards by CMC, bucketing everything CMC >= 5 into a '5+' group.
-    Returns a plain dict keyed by '0','1','2','3','4','5+' -> list of card dicts,
-    JSON-serializable as-is (e.g. for export to a static site's data file).
-
-    This replaces the old group_by_cmc + render_row combo: the CMC-bucketing
-    logic is unchanged, but instead of returning Dash components it returns
-    data. Rendering the actual card grid is now a front-end (OJS/HTML) concern.
-    """
-    cmc_groups = defaultdict(list)
-    for card in card_list:
-        cmc_groups[card["cmc"]].append(card)
-
-    for cmc in cmc_groups:
-        cmc_groups[cmc].sort(key=lambda c: c["name"])
-
-    cmc_keys = [0, 1, 2, 3, 4, '5+']
-
-    cards_5_plus = []
-    for cmc, cards in list(cmc_groups.items()):
-        if isinstance(cmc, (int, float)) and cmc >= 5:
-            cards_5_plus.extend(cards)
-            cmc_groups.pop(cmc, None)
-
-    cmc_groups['5+'] = cards_5_plus
-
-    # stringify keys so this is directly JSON-dumpable
-    return {str(k): cmc_groups.get(k, []) for k in cmc_keys}
-
-
-def calculate_stats(cards, player_id=None, deck_id=None, decks_df=None):
-    """Calculate deck statistics excluding lands and optionally include deck metadata.
-    Returns a plain dict - unchanged from the original, this was already
-    Dash-free."""
-    standings = get_vintage_standings()
-    non_land_cards = [c for c in cards if not c.get("is_land", False)]
-
-    total = len(non_land_cards)
-    avg = sum(c["cmc"] for c in non_land_cards) / total if total else 0
-    creatures = sum(1 for c in non_land_cards if c.get("is_creature", False))
-
-    stats = {
-        "Archetype": "",
-        "Deck Type": "",
-        "Deck Color": "",
-        "Average CMC": f"{avg:.2f}",
-        "Creatures": creatures,
-        "Non-Creatures": total - creatures,
-        "Match Points": ""
-    }
-
-    if decks_df is not None and player_id is not None and deck_id is not None:
-        deck_info = decks_df[
-            (decks_df['player_id'] == player_id) &
-            (decks_df['deck_id'] == deck_id)
-        ]
-        if not deck_info.empty:
-            row = deck_info.iloc[0]
-            stats["Archetype"] = row.get('archetype', '')
-            stats["Deck Type"] = row.get('decktype', '')
-            stats["Deck Color"] = row.get('deck_color_short', '')
-
-            draft_id = row.get('draft_id')
-
-            if draft_id is not None:
-                filtered_standings = standings[
-                    (standings['draft_id'] == draft_id) &
-                    (standings['player_id'] == player_id)
-                ]
-
-                if not filtered_standings.empty:
-                    standing_row = filtered_standings.iloc[0]
-                    stats["Match Points"] = standing_row.get('match_points', 0)
-
-    return stats
-
-
 def card_image_src(names, ids=None):
     """Image URL per card for the card previews.
 
@@ -382,25 +186,6 @@ def get_color_maps():
     return player_color_map, archetype_color_map, decktype_color_map
 
 
-def wrap_labels(labels, max_len=12):
-    wrapped_labels = []
-    for label in labels:
-        parts = re.split(r'(\s+|-|\))', label)
-        line = ""
-        lines = []
-        for part in parts:
-            if len(line + part) > max_len:
-                if line:
-                    lines.append(line.strip())
-                line = part
-            else:
-                line += part
-        if line:
-            lines.append(line.strip())
-        wrapped_labels.append('<br>'.join(lines))
-    return wrapped_labels
-
-
 def add_season_draft_labels(df, season_col='season_id', draft_col='draft_id'):
     """
     Adds numeric season, draft count within season, and season-draft labels to a dataframe.
@@ -429,78 +214,3 @@ def add_season_draft_labels(df, season_col='season_id', draft_col='draft_id'):
     )
 
     return df
-
-def initialize_quarto_data():
-    """
-    Initialize Plotly and load all shared data used by Quarto dashboards.
-
-    Returns
-    -------
-    dict
-        Dictionary containing color maps and commonly used dataframes.
-    """
-
-    import os
-    import sys
-    import plotly.io as pio
-
-    # Make project root importable
-    project_root = os.path.abspath(
-        os.path.join(os.getcwd(), "..")
-    )
-
-    if project_root not in sys.path:
-        sys.path.insert(0, project_root)
-
-    # Plotly configuration
-    pio.renderers.default = "notebook_connected"
-    pio.renderers[pio.renderers.default].config = {
-        "displayModeBar": False
-    }
-
-    # Initialize backend data
-    initialize_data()
-
-    # Color maps
-    player_color_map, archetype_color_map, decktype_color_map = (
-        get_color_maps()
-    )
-
-    # Common data
-    vintage_decks_df = get_vintage_decks()
-    decks_with_standings = get_decks_with_standings()
-
-    # Win-rate data
-    archetype_game_winrate = get_data("archetype_game_winrate")
-    decktype_game_winrate = get_data("decktype_game_winrate")
-    archetype_match_winrate = get_data("archetype_match_winrate")
-    decktype_match_winrate = get_data("decktype_match_winrate")
-
-    # Filter for all seasons
-    archetype_game_winrate = archetype_game_winrate[
-        archetype_game_winrate["season_id"] == "Season-All"
-    ]
-
-    decktype_game_winrate = decktype_game_winrate[
-        decktype_game_winrate["season_id"] == "Season-All"
-    ]
-
-    archetype_match_winrate = archetype_match_winrate[
-        archetype_match_winrate["season_id"] == "Season-All"
-    ]
-
-    decktype_match_winrate = decktype_match_winrate[
-        decktype_match_winrate["season_id"] == "Season-All"
-    ]
-
-    return {
-        "player_color_map": player_color_map,
-        "archetype_color_map": archetype_color_map,
-        "decktype_color_map": decktype_color_map,
-        "vintage_decks_df": vintage_decks_df,
-        "decks_with_standings": decks_with_standings,
-        "archetype_game_winrate": archetype_game_winrate,
-        "decktype_game_winrate": decktype_game_winrate,
-        "archetype_match_winrate": archetype_match_winrate,
-        "decktype_match_winrate": decktype_match_winrate,
-    }
