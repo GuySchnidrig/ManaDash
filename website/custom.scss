@@ -210,3 +210,18 @@ $navbar-hl: #F1E6B2;
   align-self: center;
   margin-top: 4px;
 }
+
+// Season ranking: players eligible for the season title (>= 6 drafts).
+tr:has(.season-eligible) td,
+.row-card:has(.season-eligible) {
+  background-color: rgba(var(--bs-success-rgb), 0.12);
+}
+.season-eligible .badge {
+  font-size: 0.7em;
+}
+.season-eligible-legend {
+  padding: 0.1em 0.4em;
+  border-radius: 0.25rem;
+  background-color: rgba(var(--bs-success-rgb), 0.2);
+  font-size: 0.9em;
+}

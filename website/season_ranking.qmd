@@ -80,6 +80,13 @@ import {dataTable} from "./charts.js"
   // Avg points per draft is the ranking criterion, so make it stand out.
   const boldFmt2 = x => htl.html`<strong>${fmt2(x)}</strong>`;
 
+  // Players with at least MIN_DRAFTS drafts can win the season. The marker
+  // class lets CSS tint the whole row (table) or card (phone).
+  const MIN_DRAFTS = 6;
+  const draftsFmt = x => x >= MIN_DRAFTS
+    ? htl.html`<span class="season-eligible">${x} <span class="badge text-bg-success">eligible</span></span>`
+    : htl.html`<span>${x}</span>`;
+
   const table = rankingData.length === 0
     ? htl.html`<p class="text-muted">No ranking available.</p>`
     : dataTable(Inputs, rankingData, {
@@ -98,6 +105,7 @@ import {dataTable} from "./charts.js"
           OGP: "Opp Game Win % (OGP)"
         },
         format: {
+          drafts_played: draftsFmt,
           avg_points_per_draft: boldFmt2,
           OMP: fmt2,
           GWP: fmt2,
@@ -117,7 +125,9 @@ import {dataTable} from "./charts.js"
 
   return htl.html`<div>
     <p class="text-muted mb-2">${season_id}: ranked by average match points per draft.
-    Tiebreakers: OMP, GWP, OGP (season averages).</p>
+    Tiebreakers: OMP, GWP, OGP (season averages).
+    <span class="season-eligible-legend">Highlighted</span> players have played at least
+    ${MIN_DRAFTS} drafts and are eligible to win the season.</p>
     ${table}
   </div>`;
 }

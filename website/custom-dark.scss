@@ -3,6 +3,14 @@
 $navbar-padding-y:   .5rem;
 $nav-link-padding-x: .9rem;
 
+// Same fonts as the light theme: darkly uses Lato and bigger h1-h3.
+$font-family-sans-serif: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+$web-font-path: "https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap";
+$headings-font-weight: 400;
+$h1-font-size: 2.5rem;
+$h2-font-size: 2rem;
+$h3-font-size: 1.75rem;
+
 /*-- scss:rules --*/
 // Observable Plot hard-codes fill="white" on tooltips but draws the text in the
 // page text colour, so in dark mode the names were white on white.
