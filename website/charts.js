@@ -92,13 +92,15 @@ export function withCardPreview(box, panel) {
   return box;
 }
 
-// cardPreview({fallback, info, hint}) is a card preview panel: the card's
-// image (datum.image_src) with info(datum) below it. panel.show(datum) shows a
-// card (e.g. on hover); panel.show(null) goes back to fallback() (e.g. the
-// selected card), or the hint when that is null too. Hover updates the DOM
+// cardPreview({fallback, initial, info, hint}) is a card preview panel: the
+// card's image (datum.image_src) with info(datum, {initial}) below it.
+// panel.show(datum) shows a card (e.g. on hover); panel.show(null) goes back to
+// fallback() (e.g. the selected card), else initial() (a default card, shown
+// with the hint still below it), else just the hint. Hover updates the DOM
 // directly, so charts are not redrawn while the mouse moves. Styles:
 // .card-preview in custom.scss.
-export function cardPreview({fallback = () => null, info = d => d.card_name, hint = ""} = {}) {
+export function cardPreview({fallback = () => null, initial = () => null,
+                             info = d => d.card_name, hint = ""} = {}) {
   const img = el("img", {alt: ""});
   // The holder takes the height the text leaves free; the image fits inside it
   // at its own shape, so the rounded corners sit on the card itself.
@@ -107,16 +109,19 @@ export function cardPreview({fallback = () => null, info = d => d.card_name, hin
   const hintEl = el("p", {className: "text-muted card-preview-hint"}, hint);
   const panel = el("div", {className: "card-preview"}, holder, text, hintEl);
 
-  let current;
+  let current, currentInitial;
   panel.show = d => {
     d = d ?? fallback();
-    if (d === current) return;
+    const isInitial = d == null;
+    if (isInitial) d = initial();
+    if (d === current && isInitial === currentInitial) return;
     current = d;
-    hintEl.style.display = d ? "none" : "";
+    currentInitial = isInitial;
+    hintEl.style.display = d && !isInitial ? "none" : "";
     holder.style.display = d?.image_src ? "" : "none";
     if (d?.image_src && img.getAttribute("src") !== d.image_src) img.src = d.image_src;
     img.alt = d?.card_name ?? "";
-    const body = d ? info(d) : null;
+    const body = d ? info(d, {initial: isInitial}) : null;
     text.replaceChildren(...(body == null ? [] : [].concat(body)));
   };
   panel.show(null);
@@ -272,6 +277,7 @@ function horizontalBars(Plot, rows, {x, y, yLabel, colors, rule = null, yMin,
 //   subtitle  column name or d => text, shown small next to the title
 //   keys      columns for the summary line; default the next three
 //   tableStyle  styles applied to the table only (not the phone cards)
+//   headerTips  {column: glossary id}: an ⓘ in that column's header (see infoTip)
 //   onClick   d => ..., called with a row's datum when the row is clicked
 //   onHover   d => ..., called with a row's datum on hover, and null on leave
 //   highlight d => boolean; the first matching row is highlighted and
@@ -287,6 +293,7 @@ export function dataTable(Inputs, rows, options = {}, phone = {}) {
   if (!onClick && !onHover && !highlight) {
     const table = Inputs.table(rows, options);
     Object.assign(table.style, phone.tableStyle ?? {});
+    addHeaderTips(table, options, phone.headerTips);
     return table;
   }
 
@@ -300,6 +307,7 @@ export function dataTable(Inputs, rows, options = {}, phone = {}) {
   }};
   const table = Inputs.table(rows, {...options, format});
   Object.assign(table.style, phone.tableStyle ?? {});
+  addHeaderTips(table, options, phone.headerTips);
   table.classList.add("table-rows-clickable");
 
   if (highlight) highlightRow(table, rows.findIndex(highlight));
@@ -322,6 +330,22 @@ export function dataTable(Inputs, rows, options = {}, phone = {}) {
     table.addEventListener("pointerleave", () => onHover(last = null));
   }
   return table;
+}
+
+// Puts an ⓘ (infoTip) after the header text of each column in `tips`. Headers
+// are matched by their text, the longest match first ("p (FDR)" before "p"),
+// since a sort arrow may follow it.
+function addHeaderTips(table, {columns, header = {}} = {}, tips) {
+  if (!tips) return;
+  const labels = Object.keys(tips)
+    .map(c => [String(header[c] ?? c), tips[c]])
+    .sort((a, b) => b[0].length - a[0].length);
+  for (const th of table.querySelectorAll("thead th")) {
+    // Inputs.table puts its sort arrow (▴▾) before the name.
+    const text = th.textContent.trim().replace(/^[▴▾]\s*/, "");
+    const hit = labels.find(([h]) => text === h || /^\W/.test(text.slice(h.length)) && text.startsWith(h));
+    if (hit) th.append(" ", infoTip(hit[1]));
+  }
 }
 
 // Highlights the table row for rows[index] and scrolls it into view.
@@ -433,4 +457,142 @@ function rowCards(rows, {columns, header = {}, format = {}, sort, reverse}, phon
   return el("div", {className: "row-cards"},
     rows.length > 1 ? el("div", {className: "row-card-sort"}, el("span", {}, "Sort"), picker, direction) : null,
     list, more);
+}
+
+// ---- Glossary tooltips -------------------------------------------------------
+// An ⓘ link (class "glossary-tip") to models.html#<id> shows that glossary
+// entry's definition on hover (or the first tap on a phone) and opens the Info
+// page on click. The text is read from the Info page (any definition-list term
+// or table row with that id), so the Info page stays the only copy. Styles: a.glossary-tip in custom.scss / custom-dark.scss.
+//
+//   In a card title (markdown):
+//     //| title: "Match Win Rate [ⓘ](models.html#match-win-rate){.glossary-tip}"
+//   In an {ojs} cell, e.g. a table header or a hover panel:
+//     import {infoTip} from "./charts.js"
+//     htl.html`Win rate lift ${infoTip("win-rate-lift")}`
+//
+// initGlossaryTips() runs once on every dashboard page (glossary.html). Its
+// listeners are delegated, so links added later (OJS redraws) work too.
+
+export const GLOSSARY_PAGE = "models.html";
+
+export function infoTip(id, label = "What does this mean?") {
+  const a = el("a", {
+    className: "glossary-tip",
+    href: `${GLOSSARY_PAGE}#${id}`,
+    ariaLabel: label,
+  }, "ⓘ");
+  // Inside a table header or row, a click should open the Info page, not sort
+  // or select. (The phone first-tap handler runs before this, in capture.)
+  a.addEventListener("click", e => e.stopPropagation());
+  return a;
+}
+
+let glossary;  // Promise<Map<id, definition text>>, loaded on first hover
+const loadGlossary = () => glossary ??= fetch(GLOSSARY_PAGE)
+  .then(r => r.ok ? r.text() : "")
+  .then(html => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    // An id on a definition-list term reads its definition; an id in a table
+    // row reads the rest of that row (e.g. the "four corners" table).
+    const map = new Map();
+    const text = el => el.textContent.trim().replace(/\s+/g, " ");
+    for (const node of doc.querySelectorAll("dt[id], dt [id], tr [id]")) {
+      const dt = node.closest("dt"), tr = node.closest("tr");
+      if (dt?.nextElementSibling?.tagName === "DD") map.set(node.id, text(dt.nextElementSibling));
+      else if (tr) map.set(node.id, [...tr.cells].filter(c => !c.contains(node)).map(text).join(" "));
+    }
+    return map;
+  })
+  .catch(() => new Map());
+
+const GLOSSARY_FALLBACK = "Click for the definition on the Info page.";
+
+// The link an ⓘ points to: an <a href>, or data-href on the <span> used in tabs.
+const tipHref = a => new URL(a.getAttribute("href") ?? a.dataset.href, location.href);
+
+function glossaryTooltip(a) {
+  const Tooltip = window.bootstrap?.Tooltip;
+  if (!Tooltip) return null;
+  let tip = Tooltip.getInstance(a);
+  if (!tip) {
+    tip = new Tooltip(a, {
+      title: "…", placement: "bottom", trigger: "hover focus",
+      customClass: "glossary-tooltip",
+    });
+    const id = tipHref(a).hash.slice(1);
+    loadGlossary().then(map =>
+      tip.setContent({".tooltip-inner": map.get(id) ?? GLOSSARY_FALLBACK}));
+  }
+  return tip;
+}
+
+// A card title in a tabset becomes the tab's label, where Quarto keeps the
+// markdown as plain text and a link could not sit inside the tab's own link
+// anyway. Swap that text for an ⓘ <span> that acts as the link.
+const RAW_TIP = /\s*\[ⓘ\]\(([^)]+)\)\{\.glossary-tip\}/;
+
+function tabTips() {
+  for (const tab of document.querySelectorAll(".nav-link")) {
+    const m = tab.textContent.match(RAW_TIP);
+    if (!m) continue;
+    tab.textContent = tab.textContent.replace(RAW_TIP, "").trim() + " ";
+    const tip = el("span", {className: "glossary-tip", role: "link", tabIndex: 0,
+                            dataset: {href: m[1]}}, "ⓘ");
+    // On the ⓘ itself, so the tab does not switch: Bootstrap's tab handler
+    // listens on the document.
+    const open = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === "click" && touch && !tip.dataset.tipShown) {
+        tip.dataset.tipShown = "1";
+        glossaryTooltip(tip)?.show();
+        return;
+      }
+      location.href = tipHref(tip).href;
+    };
+    tip.addEventListener("click", open);
+    tip.addEventListener("keydown", e => { if (e.key === "Enter") open(e); });
+    tab.append(tip);
+  }
+}
+
+let touch = false;
+
+export function initGlossaryTips() {
+  if (window.glossaryTipsReady) return;
+  window.glossaryTipsReady = true;
+
+  // Quarto puts a link from a card title after the title, at the far end of
+  // the header. Move it back next to the title text.
+  for (const a of document.querySelectorAll(".card-header > a.glossary-tip")) {
+    const header = a.parentElement;
+    (header.querySelector(".card-title > span") ?? header.querySelector(".card-title"))?.append(a);
+  }
+  tabTips();
+  for (const a of document.querySelectorAll(".glossary-tip:not([aria-label])"))
+    a.setAttribute("aria-label", "What does this mean?");
+
+  const target = e => e.target.closest?.(".glossary-tip");
+
+  // Bootstrap attaches its own hover/focus listeners when the tooltip is
+  // created, which is after this first event, so show it once by hand.
+  for (const type of ["pointerover", "focusin"]) {
+    document.addEventListener(type, e => {
+      const a = target(e);
+      if (a && !window.bootstrap?.Tooltip?.getInstance(a)) glossaryTooltip(a)?.show();
+    });
+  }
+
+  // Phones have no hover: the first tap shows the definition, the second follows the link.
+  document.addEventListener("pointerdown", e => { touch = e.pointerType === "touch"; }, true);
+  // Capture phase, so it runs before an ⓘ's own click handler stops the event.
+  document.addEventListener("click", e => {
+    const a = target(e);
+    if (!a || a.tagName !== "A" || !touch || a.dataset.tipShown) return;
+    e.preventDefault();
+    e.stopPropagation();
+    a.dataset.tipShown = "1";
+    glossaryTooltip(a)?.show();
+  }, true);
 }

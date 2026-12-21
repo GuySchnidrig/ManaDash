@@ -54,4 +54,4 @@ format:
     theme:
       light: [sandstone, custom.scss]
       dark:  [darkly, custom.scss, custom-dark.scss]
-    include-after-body: mobile.html
+    include-after-body: [mobile.html, glossary.html]

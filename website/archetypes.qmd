@@ -79,19 +79,19 @@ decktype_counts_by_season = counts_by_season(
 
 archetype_game_winrate_by_season = winrate_by_season(
     get_data("archetype_game_winrate"),
-    "archetype", "games_played", "games_won", 20, "game_winrate",
+    "archetype", "games_played", "games_won", 0, "game_winrate",
 )
 decktype_game_winrate_by_season = winrate_by_season(
     get_data("decktype_game_winrate"),
-    "decktype", "games_played", "games_won", 20, "game_winrate",
+    "decktype", "games_played", "games_won", 0, "game_winrate",
 )
 archetype_match_winrate_by_season = winrate_by_season(
     get_data("archetype_match_winrate"),
-    "archetype", "matches_played", "matches_won", 5, "match_win_rate",
+    "archetype", "matches_played", "matches_won", 0, "match_win_rate",
 )
 decktype_match_winrate_by_season = winrate_by_season(
     get_data("decktype_match_winrate"),
-    "decktype", "matches_played", "matches_won", 5, "match_win_rate",
+    "decktype", "matches_played", "matches_won", 0, "match_win_rate",
 )
 
 strength_path = os.path.join(DATA_DIR, "output_archetype_strength_empirical.csv")
@@ -193,7 +193,7 @@ barChart(archetypeCountsData, {
 ```
 
 ```{ojs}
-//| title: "Win Rate Lift vs. Field Average"
+//| title: "Win Rate Lift vs. Field Average [ⓘ](models.html#archetype-lift){.glossary-tip}"
 archetypeStrengthData.some(d => d.season_id === season)
   ? barChart(archetypeStrengthData, {
       x: "archetype",
@@ -210,7 +210,7 @@ archetypeStrengthData.some(d => d.season_id === season)
 ## Column {height="50%"}
 
 ```{ojs}
-//| title: "Winning Archetypes (20+ Games)"
+//| title: "Winning Archetypes [ⓘ](models.html#game-win-rate){.glossary-tip}"
 barChart(archetypeGameWinData, {
   x: "archetype",
   y: "game_winrate",
@@ -221,7 +221,7 @@ barChart(archetypeGameWinData, {
 ```
 
 ```{ojs}
-//| title: "Winning Archetypes by Match (5+ Matches)"
+//| title: "Winning Archetypes by Match [ⓘ](models.html#match-win-rate){.glossary-tip}"
 barChart(archetypeMatchWinData, {
   x: "archetype",
   y: "match_win_rate",

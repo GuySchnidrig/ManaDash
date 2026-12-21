@@ -130,7 +130,7 @@ import {dataTable} from "./charts.js"
 ## Row
 
 ```{ojs}
-//| title: "Vintage Cube Standings"
+//| title: "Vintage Cube Standings [ⓘ](models.html#standings){.glossary-tip}"
 standingsRows.length === 0
   ? html`<p class="text-muted">No standings match the current filters.</p>`
   : dataTable(Inputs, standingsRows, {

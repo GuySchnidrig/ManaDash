@@ -437,3 +437,57 @@ tr:has(.season-eligible) td,
     }
   }
 }
+
+// Glossary info links (charts.js initGlossaryTips): an ⓘ right after a term.
+.glossary-tip {
+  color: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  opacity: 0.55;
+  margin-left: 0.3em;
+  &:hover, &:focus { opacity: 1; }
+}
+
+// In table headers: smaller and tighter, so the columns stay narrow.
+th .glossary-tip {
+  font-size: 0.8em;
+  margin-left: 0.15em;
+}
+
+.glossary-tooltip .tooltip-inner {
+  max-width: 320px;
+  text-align: left;
+  text-transform: none;
+  font-size: 0.85rem;
+  font-weight: normal;
+}
+
+// Info page: the glossary entry an ⓘ links to (models.html#<id>) is
+// highlighted on arrival, with a short pulse so the eye finds it. Works for a
+// definition (term + text) and for a table row (e.g. the four corners).
+dt:has(> [id]:target),
+dt:has(> [id]:target) + dd,
+tr:has([id]:target) > td {
+  background-color: rgba(241, 230, 178, 0.45);
+  animation: glossary-target 1.6s ease-out;
+}
+
+dt:has(> [id]:target) {
+  border-radius: 0.3rem 0.3rem 0 0;
+  padding: 0.15rem 0.4rem;
+}
+
+dt:has(> [id]:target) + dd {
+  border-radius: 0 0 0.3rem 0.3rem;
+  padding: 0 0.4rem 0.3rem;
+}
+
+// Leave room for the fixed navbar when the page jumps to the entry.
+dt > [id],
+tr [id] {
+  scroll-margin-top: 90px;
+}
+
+@keyframes glossary-target {
+  0%, 30% { background-color: rgba(241, 230, 178, 0.95); }
+}

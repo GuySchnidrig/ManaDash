@@ -62,14 +62,17 @@ svg[class^="plot-"] {
 
 
 
-// "How ... works" buttons: dark-theme text colour, header yellow on hover.
-.info-link.btn {
+// "How ... works" buttons and the phone "Filters" button (mobile.html):
+// dark-theme text colour, header yellow on hover and while the filters are open.
+.info-link.btn,
+.filters-toggle.btn {
   color: #ded8c8;
   border-color: rgba(255, 255, 255, 0.2);
   background-color: transparent;
 
   &:hover,
-  &:focus {
+  &:focus,
+  &[aria-expanded="true"] {
     color: #F1E6B2;
     border-color: rgba(241, 230, 178, 0.5);
     background-color: rgba(255, 255, 255, 0.06);
@@ -91,4 +94,36 @@ svg[class^="plot-"] {
     opacity: 1;
     fill: currentColor;
   }
+}
+
+// Glossary ⓘ links (charts.js initGlossaryTips): same off-white and header yellow as the
+// buttons above.
+.glossary-tip {
+  color: #ded8c8;
+  opacity: 1;
+
+  &:hover,
+  &:focus {
+    color: #F1E6B2;
+  }
+}
+
+// Their tooltip: the theme's own .tooltip rule (later in the CSS) uses the
+// see-through --bs-tertiary-bg set above, so out-rank it with .tooltip.
+.tooltip.glossary-tooltip {
+  --bs-tooltip-bg: #3a3f44;
+  --bs-tooltip-color: #ded8c8;
+  --bs-tooltip-opacity: 1;
+}
+
+// Info page target highlight (custom.scss): calmer on the dark background.
+dt:has(> [id]:target),
+dt:has(> [id]:target) + dd,
+tr:has([id]:target) > td {
+  background-color: rgba(241, 230, 178, 0.14);
+  animation-name: glossary-target-dark;
+}
+
+@keyframes glossary-target-dark {
+  0%, 30% { background-color: rgba(241, 230, 178, 0.35); }
 }

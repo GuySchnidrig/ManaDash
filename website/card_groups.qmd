@@ -235,6 +235,9 @@ isSel = d => d.group_name === selectedGroup
 dotOpacity = d => selectedGroup == null ? 1 : isSel(d) ? 1 : 0.2
 lineOpacity = d => selectedGroup == null ? 0.7 : isSel(d) ? 0.9 : 0.15
 pinnedGroup = groupRows.find(isSel) ?? (groupRows.length === 1 ? groupRows[0] : null)
+// Shown when nothing is hovered or selected: the group with the biggest
+// positive effect among the current filters (Fast Mana in every model so far).
+defaultGroup = d3.greatest(groupRows, d => d.win_rate_lift_pct) ?? null
 membersOf = d3.group(transpose(group_members), d => d.group_name)
 ```
 
@@ -269,12 +272,12 @@ import {fitPlot, withCardPreview, onPick, truncate, dataTable} from "./charts.js
 
 # Main Content
 
-## Row   {height="55%"}
+## Row   {height="60%"}
 
 ### Column {width="60%"}
 
 ```{ojs}
-//| title: "Group Effect on Game Win: Odds Ratio (95% CI; joint model = per extra card)"
+//| title: "Group Effect on Game Win: Odds Ratio (95% CI; joint model = per extra card) [ⓘ](models.html#odds-ratio){.glossary-tip}"
 
 {
   if (groupRows.length === 0)
@@ -379,7 +382,8 @@ import {fitPlot, withCardPreview, onPick, truncate, dataTable} from "./charts.js
 
 ```{ojs}
 //| title: "Cards in Group"
-// Shows the hovered group's cards, else the selected group's, else a hint.
+// Shows the hovered group's cards, else the selected group's, else the group
+// with the biggest effect (defaultGroup), else a hint.
 // Hover updates the DOM directly, so the chart is not redrawn.
 groupPreview = {
   const head = htl.html`<div class="card-preview-info"></div>`;
@@ -388,15 +392,19 @@ groupPreview = {
     Hover a group to see its cards. Click it to select it in the chart and the table.</p>`;
   const el = htl.html`<div class="group-preview">${head}${grid}${hint}</div>`;
 
-  let current;
+  let current, currentFallback;
   el.show = d => {
-    d = d ?? pinnedGroup;
-    if (d === current) return;
+    // The hint stays under the default group, so the hover/click tip is not lost.
+    const fallback = d == null && pinnedGroup == null;
+    d = d ?? pinnedGroup ?? defaultGroup;
+    if (d === current && fallback === currentFallback) return;
     current = d;
-    hint.style.display = d ? "none" : "";
+    currentFallback = fallback;
+    hint.style.display = d && !fallback ? "none" : "";
     const cards = d ? membersOf.get(d.group_name) ?? [] : [];
     head.replaceChildren(...(d ? [htl.html`
-      <div style="font-weight: 600;">${d.group_name}${isSel(d) ? " (selected)" : ""}</div>
+      <div style="font-weight: 600;">${d.group_name}${isSel(d) ? " (selected)"
+        : fallback ? " (biggest effect)" : ""}</div>
       <div>${liftLabel} ${liftCell(d.win_rate_lift_pct)} · OR ${fmtOR(d.or)}
         · p (FDR) ${pCell(d.p_adj)}</div>
       <div style="opacity: 0.8;">${cards.length} cards · ${d.n_games_with_group} games</div>`] : []));
@@ -409,7 +417,7 @@ groupPreview = {
 }
 ```
 
-## Row   {height="45%"}
+## Row   {height="40%"}
 
 ```{ojs}
 //| title: "Detailed Group Statistics"

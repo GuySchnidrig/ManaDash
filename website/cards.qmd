@@ -296,7 +296,7 @@ import {fitPlot, withCardPreview, cardPreview, onPick, truncate, dataTable} from
 ### Column {width="42%"}
 
 ```{ojs}
-//| title: "Play Rate vs Win Rate (Season-All: adjusted · single season: raw)"
+//| title: "Play Rate vs Win Rate (Season-All: adjusted · single season: raw) [ⓘ](models.html#play-rate){.glossary-tip}"
 plotted.length === 0
   ? html`<p class="text-muted">No cards match the current filters.</p>`
   : onPick(withCardPreview(fitPlot(Plot, (width, height) => {
@@ -346,7 +346,7 @@ plotted.length === 0
 ### Column {width="38%"}
 
 ```{ojs}
-//| title: "Raw Win Rate vs Games"
+//| title: "Raw Win Rate vs Games [ⓘ](models.html#raw-win-rate){.glossary-tip}"
 {
   const rows = filtered.filter(d => d.game_win_rate != null && d.games_played > 0);
   if (rows.length === 0) return html`<p class="text-muted">No cards match the current filters.</p>`;
@@ -402,14 +402,14 @@ previewPanel = cardPreview({
 ### Column {width="25%"}
 
 ```{ojs}
-//| title: "Underrated: winning, rarely played"
+//| title: "Underrated: winning, rarely played [ⓘ](models.html#underrated){.glossary-tip}"
 listCard(underrated, "var(--bs-info)", "No underrated cards in the current selection.")
 ```
 
 ### Column {width="25%"}
 
 ```{ojs}
-//| title: "Cut Candidates: rarely played, not winning"
+//| title: "Cut Candidates: rarely played, not winning [ⓘ](models.html#cut-candidates){.glossary-tip}"
 listCard(cutList, "var(--bs-danger)", "No cut candidates in the current selection.")
 ```
 

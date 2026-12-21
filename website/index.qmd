@@ -157,7 +157,7 @@ barChart(draftsWonData, {
 ### Column {height="50%"}
 
 ```{ojs}
-//| title: "Archetype Game Win Rate"
+//| title: "Archetype Game Win Rate [ⓘ](models.html#game-win-rate){.glossary-tip}"
 barChart(archetypeWinData, {
   x: "archetype",
   y: "game_win_rate",
@@ -168,7 +168,7 @@ barChart(archetypeWinData, {
 ```
 
 ```{ojs}
-//| title: "Game Win Rate by Player"
+//| title: "Game Win Rate by Player [ⓘ](models.html#game-win-rate){.glossary-tip}"
 barChart(playerWinData, {
   x: "player",
   y: "game_win_rate",

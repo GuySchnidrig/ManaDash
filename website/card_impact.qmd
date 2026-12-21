@@ -185,7 +185,7 @@ ojs_define(
 ```{ojs}
 //| panel: input
 viewof modelVersion = Inputs.select(models, {
-  label: "Model",
+  label: htl.html`Model ${infoTip("model")}`,
   value: default_model,
   format: m => model_labels[m] ?? m
 })
@@ -304,6 +304,9 @@ isSel = d => d.card_name === selectedCard
 dotOpacity = d => selectedCard == null ? 0.75 : isSel(d) ? 0.95 : 0.15
 lineOpacity = d => selectedCard == null ? 0.7 : isSel(d) ? 0.9 : 0.15
 pinnedCard = filtered.find(isSel) ?? (filtered.length === 1 ? filtered[0] : null)
+// Previewed when nothing is hovered or selected: the card with the biggest
+// positive lift among the current filters.
+defaultCard = d3.greatest(filtered.filter(d => d.lift_pct != null), d => d.lift_pct) ?? null
 
 // Ring + label drawn on top of a chart's dots for the selected card.
 selectionMarks = (rows, x, y, label = true) => {
@@ -324,7 +327,7 @@ orCell = x => x == null
 
 ```{ojs}
 //| output: false
-import {fitPlot, withCardPreview, cardPreview, onPick, truncate, dataTable} from "./charts.js"
+import {fitPlot, withCardPreview, cardPreview, onPick, truncate, dataTable, infoTip} from "./charts.js"
 ```
 
 # Main Content
@@ -332,7 +335,7 @@ import {fitPlot, withCardPreview, cardPreview, onPick, truncate, dataTable} from
 ## Row {height="50%"}
 
 ```{ojs}
-//| title: "Effect Size: Top 25 Cards by |coefficient| (odds ratio, 95% CI)"
+//| title: "Effect Size: Top 25 Cards by |coefficient| (odds ratio, 95% CI) [ⓘ](models.html#effect-size){.glossary-tip}"
 forestData.length === 0
   ? html`<p class="text-muted">No estimable cards match the current filters.</p>`
   : linked(fitPlot(Plot, (width, height) => ({
@@ -400,7 +403,7 @@ forestData.length === 0
 ```
 
 ```{ojs}
-//| title: "Effect vs Evidence (GLM: volcano · Shrunk: raw vs shrunk lift)"
+//| title: "Effect vs Certainty (Shrunk: raw vs shrunk lift) [ⓘ](models.html#effect-vs-certainty){.glossary-tip}"
 estimable.length === 0
   ? html`<p class="text-muted">No estimable cards match the current filters.</p>`
   : isShrunk
@@ -443,8 +446,17 @@ estimable.length === 0
       height,
       marginLeft: 60,
       marginBottom: 45,
-      x: {label: "Coefficient (log odds)", grid: true, nice: true},
-      y: {label: "−log₁₀(p)", grid: true, nice: true},
+      marginTop: 30,
+      // Same lift as the table. Up is the p-value on a log scale (stored as
+      // −log10 p), labelled with plain p-values: higher = more certain.
+      x: {label: "Win rate lift (pp) →", grid: true, nice: true},
+      y: {
+        label: "↑ More certain (p-value)",
+        grid: true,
+        domain: [0, Math.max(2, Math.ceil(d3.max(estimable, d => d.neg_log10_p) ?? 0))],
+        ticks: d3.range(0, Math.max(2, Math.ceil(d3.max(estimable, d => d.neg_log10_p) ?? 0)) + 1),
+        tickFormat: k => k === 0 ? "1" : k <= 3 ? String(10 ** -k) : `1e-${k}`
+      },
       r: {range: [2, 12]},
       color: {
         domain: ["FDR significant", "p < 0.05", "Not significant"],
@@ -457,8 +469,12 @@ estimable.length === 0
         Plot.ruleY([-Math.log10(0.05)], {
           stroke: "gray", strokeDasharray: "2,3", strokeOpacity: 0.5
         }),
+        Plot.text([-Math.log10(0.05)], {
+          y: d => d, frameAnchor: "left", textAnchor: "start", dx: 4, text: () => "p = 0.05", dy: -7,
+          fill: "currentColor", fillOpacity: 0.6, fontSize: 11
+        }),
         Plot.dot(estimable, {
-          x: "coef",
+          x: "lift_pct",
           y: "neg_log10_p",
           r: "n_games",
           fill: d => d.sig_fdr ? "FDR significant"
@@ -469,11 +485,12 @@ estimable.length === 0
           channels: {
             Card: "card_name",
             Games: "n_games",
-            Lift: d => d.lift_pct == null ? "—" : `${d.lift_pct.toFixed(1)}%`
+            p: d => d.p == null ? "—" : d.p < 0.001 ? d.p.toExponential(1) : d.p.toFixed(3)
           },
-          tip: {format: {x: ".3f", y: false, r: false, fill: false, fillOpacity: false}}
+          tip: {format: {x: d => `${d > 0 ? "+" : ""}${d.toFixed(1)} pp`, y: false,
+                         r: false, fill: false, fillOpacity: false}}
         }),
-        ...selectionMarks(estimable, "coef", "neg_log10_p")
+        ...selectionMarks(estimable, "lift_pct", "neg_log10_p")
       ]
     })))
 ```
@@ -483,7 +500,7 @@ estimable.length === 0
 ### Column {width="78%"}
 
 ```{ojs}
-//| title: "Detailed Estimates (pooled across all seasons)"
+//| title: "Estimates per Card (pooled across all seasons)"
 dataTable(Inputs, filtered, {
   columns: isShrunk
     ? ["card_name", "group_name", "n_decks", "n_games", "lift_pct", "p_better", "raw_lift_pct",
@@ -538,7 +555,14 @@ dataTable(Inputs, filtered, {
   keys: isShrunk ? ["lift_pct", "p_better", "n_games"] : ["lift_pct", "n_games", "p_adj"],
   onClick: pin,
   onHover: d => previewPanel.show(d),
-  highlight: isSel
+  highlight: isSel,
+  headerTips: {
+    group_name: "group", n_decks: "decks-games", n_games: "decks-games",
+    coef: "coef", se: "coef", odds_ratio: "odds-ratio",
+    ci_lower: "ci", ci_upper: "ci", p: "p-value", p_adj: "p-fdr",
+    lift_pct: "win-rate-lift", raw_lift_pct: "win-rate-lift",
+    p_better: "chance-it-helps", shrinkage_weight: "own-data-kept", best_model: "aic"
+  }
 })
 ```
 
@@ -548,9 +572,10 @@ dataTable(Inputs, filtered, {
 //| title: "Card Preview"
 previewPanel = cardPreview({
   fallback: () => pinnedCard,
+  initial: () => defaultCard,
   hint: "Hover a card to preview it. Click it to select it in both charts and the table.",
-  info: d => htl.html`
-    <div style="font-weight: 600;">${d.card_name}${isSel(d) ? " (selected)" : ""}</div>
+  info: (d, {initial}) => htl.html`
+    <div style="font-weight: 600;">${d.card_name}${isSel(d) ? " (selected)" : initial ? " (biggest effect)" : ""}</div>
     <div>${isShrunk ? "Shrunk lift" : "Win rate lift"} ${liftCell(d.lift_pct)}</div>
     ${isShrunk && d.p_better != null ? htl.html`<div>Chance it helps ${chanceCell(d.p_better)}</div>` : ""}
     <div>OR ${orCell(d.odds_ratio)} (95% CI ${orCell(d.ci_lower)} – ${orCell(d.ci_upper)})</div>

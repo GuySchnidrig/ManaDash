@@ -70,7 +70,7 @@ import {dataTable} from "./charts.js"
 ## Row
 
 ```{ojs}
-//| title: "Season Ranking"
+//| title: "Season Ranking [ⓘ](models.html#season-ranking){.glossary-tip}"
 {
   const rankingData = transpose(ranking);
 

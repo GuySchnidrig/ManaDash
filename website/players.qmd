@@ -497,7 +497,7 @@ barChart(forSelection(decktypeCountsData), {
 ### Column {width="75%" .tabset}
 
 ```{ojs}
-//| title: "Colours"
+//| title: "Colours [ⓘ](models.html#colour-share){.glossary-tip}"
 // How often this player's decks include each colour (bars) next to everyone
 // else's decks (ticks), plus their most played colour combinations.
 {
@@ -564,7 +564,7 @@ barChart(forSelection(decktypeCountsData), {
 ```
 
 ```{ojs}
-//| title: "Signature Cards"
+//| title: "Signature Cards [ⓘ](models.html#signature-cards){.glossary-tip}"
 // Cards this player decks far more often than everyone else (same season):
 // their pick rate minus the field's, at least 2 picks.
 {
@@ -596,7 +596,7 @@ barChart(forSelection(decktypeCountsData), {
 ```
 
 ```{ojs}
-//| title: "Card Winrate Per Season"
+//| title: "Card Winrate Per Season [ⓘ](models.html#game-win-rate){.glossary-tip}"
 searchTable(forSelection(cardWinrateData), {
   header: {
     season_id: "Season",
@@ -682,7 +682,7 @@ searchTable(forSelection(playerVsData), {
 ```
 
 ```{ojs}
-//| title: "Archetype & Decktype Winrates"
+//| title: "Archetype & Decktype Winrates [ⓘ](models.html#game-win-rate){.glossary-tip}"
 // One tab for both: a toggle switches the table between archetypes and
 // decktypes. Built in one cell, since every cell in a tabset becomes a tab.
 {
@@ -717,7 +717,7 @@ searchTable(forSelection(playerVsData), {
 ```
 
 ```{ojs}
-//| title: "ELO"
+//| title: "ELO [ⓘ](models.html#elo-rating){.glossary-tip}"
 // Rating after each draft. Season-All shows the whole history.
 {
   const rows = eloData
