@@ -205,7 +205,35 @@ format:
                 padding-top: 8px !important;
                 padding-bottom: 8px !important;
             }
-            /* Phones: stats wrap three to a row */
+            /* Phone view: images only, three across */
+            .deck-spoiler {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 4px;
+            }
+
+            .deck-spoiler + .deck-spoiler {
+                margin-top: 14px;
+                padding-top: 14px;
+                border-top: 1px solid rgba(127, 127, 127, 0.3);
+            }
+
+            .deck-spoiler img {
+                width: 100%;
+                display: block;
+                border-radius: 4.75% / 3.5%;
+                cursor: zoom-in;
+            }
+
+            /* Touch screens: no hover zoom, tap opens the card instead */
+            @media (hover: none) {
+                .card-stack img:hover {
+                    transform: none;
+                    box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+                }
+            }
+
+            /* Phones: stats wrap three to a row, inputs go full width */
             @media (max-width: 575.98px) {
                 .stat-grid {
                     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -214,6 +242,19 @@ format:
 
                 .stat-value {
                     white-space: normal;
+                }
+
+                .toolbar {
+                    flex-wrap: wrap;
+                }
+
+                .toolbar form {
+                    width: 100% !important;
+                    max-width: none !important;
+                }
+
+                .toolbar select {
+                    width: 100%;
                 }
             }
             </style>
@@ -317,7 +358,7 @@ deck_index = deck_index.astype({"deck_id": str, "draft_id": str, "player_id": st
 deck_index = deck_index.merge(pd.DataFrame(summary), on=["deck_id", "draft_id"], how="left")
 
 DECK_COLS = [
-    "deck_id", "draft_id", "player_id", "player", "season_draft_label",
+    "deck_id", "draft_id", "player_id", "player", "season_num", "season_draft_label",
     "archetype", "decktype", "deck_color_short", "match_points", "standing",
     "avg_cmc", "n_creatures", "n_noncreatures", "n_lands",
 ]
@@ -353,7 +394,7 @@ viewof playerPick = Inputs.select(
   playersData.map(d => d.player),
   {
     label: "Player",
-    value: playersData[0]?.player
+    value: startDeck?.player ?? playersData[0]?.player
   }
 )
 
@@ -365,9 +406,21 @@ viewof deckPick = Inputs.select(
       const d = deckByKey.get(key);
       return d ? `${d.deck_id} (${d.season_draft_label})` : key;
     },
-    value: playerDecks[0] ? `${playerDecks[0].deck_id}|${playerDecks[0].draft_id}` : null
+    value: startDeck && playerPick === startDeck.player
+      ? `${startDeck.deck_id}|${startDeck.draft_id}`
+      : playerDecks[0] ? `${playerDecks[0].deck_id}|${playerDecks[0].draft_id}` : null
   }
 )
+```
+
+```{ojs}
+//| output: false
+// Open on a random deck from the newest season (re-rolled on every page load).
+startDeck = {
+  const newest = d3.max(deckIndexData, d => d.season_num);
+  const pool = deckIndexData.filter(d => d.season_num === newest);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 ```
 
 ```{ojs}
@@ -454,17 +507,11 @@ showCard = {
 ```{ojs}
 //| output: false
 // CubeCobra-style layout: shared CMC columns, creatures on top,
-// everything else (lands in column 0) below. Phones get five wider columns
-// (0-1, 2, 3, 4, 5+) so the cards stay big enough to recognise.
+// everything else (lands in column 0) below.
 WIDE_KEYS = ["0", "1", "2", "3", "4", "5", "6", "7+"]
 
 wideBucket = c =>
   c.is_land ? "0" : c.cmc >= 7 ? "7+" : String(Math.trunc(c.cmc || 0))
-
-NARROW_KEYS = ["0-1", "2", "3", "4", "5+"]
-
-narrowBucket = c =>
-  c.is_land || c.cmc < 2 ? "0-1" : c.cmc >= 5 ? "5+" : String(Math.trunc(c.cmc))
 
 byCmc = (a, b) =>
   d3.ascending(a.is_land, b.is_land) ||
@@ -506,16 +553,14 @@ cmcRow = (cards, layout, withHeader) => {
   return row;
 };
 
-deckGrid = (cards, narrow) => {
+deckGrid = cards => {
   const root = document.createElement("div");
   if (!cards.length) {
     root.innerHTML = `<p class="text-muted">No cards.</p>`;
     return root;
   }
 
-  const layout = narrow
-    ? {keys: NARROW_KEYS, bucket: narrowBucket}
-    : {keys: WIDE_KEYS, bucket: wideBucket};
+  const layout = {keys: WIDE_KEYS, bucket: wideBucket};
   const rows = [
     ["Creatures", cards.filter(c => c.is_creature)],
     ["Non-Creatures", cards.filter(c => !c.is_creature)],
@@ -529,6 +574,35 @@ deckGrid = (cards, narrow) => {
     root.appendChild(cmcRow(group, layout, i === 0));
   });
 
+  return root;
+};
+
+// Phones: CubeCobra-style visual spoiler -- just the card images, three
+// across, creatures first, each part sorted by mana value. Tap to enlarge.
+deckSpoiler = cards => {
+  const root = document.createElement("div");
+  if (!cards.length) {
+    root.innerHTML = `<p class="text-muted">No cards.</p>`;
+    return root;
+  }
+
+  for (const group of [
+    cards.filter(c => c.is_creature),
+    cards.filter(c => !c.is_creature),
+  ]) {
+    if (!group.length) continue;
+    const grid = document.createElement("div");
+    grid.className = "deck-spoiler";
+    for (const c of [...group].sort(byCmc)) {
+      const img = document.createElement("img");
+      img.src = c.image_src;
+      img.alt = c.card_name;
+      img.loading = "lazy";
+      img.addEventListener("click", () => showCard(c));
+      grid.appendChild(img);
+    }
+    root.appendChild(grid);
+  }
   return root;
 };
 ```
@@ -590,5 +664,7 @@ selectedDeck === undefined
 
 ```{ojs}
 //| title: "Deck"
-deckGrid(selectedCards, width < 576)
+width < 576
+  ? deckSpoiler(selectedCards)
+  : deckGrid(selectedCards)
 ```
