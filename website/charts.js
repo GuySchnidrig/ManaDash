@@ -34,7 +34,7 @@ export function fitPlot(Plot, options) {
   const box = document.createElement("div");
   box.className = "fit-plot";
 
-  let last = "";
+  let last = "", before = "", lastAt = 0;
   let frame = 0;
 
   const draw = () => {
@@ -47,7 +47,13 @@ export function fitPlot(Plot, options) {
     // On phones the box grows with the chart, so only its width is an input.
     const key = phone ? `${width}xphone` : `${width}x${height}`;
     if (key === last) return;
+    // Back to the size before last within moments: the redraw itself is
+    // resizing the box (e.g. a scrollbar coming and going). Stop the loop.
+    const now = performance.now();
+    if (key === before && now - lastAt < 500) return;
+    before = last;
     last = key;
+    lastAt = now;
 
     const render = h => {
       const node = Plot.plot({
@@ -197,4 +203,109 @@ function horizontalBars(Plot, rows, {x, y, yLabel, colors, rule = null, yMin,
       }),
     ],
   };
+}
+
+// ---- Tables ------------------------------------------------------------------
+// dataTable(Inputs, rows, tableOptions, phone) draws Inputs.table(rows,
+// tableOptions) on wider screens. On phones it draws one small card per row
+// instead, so nothing scrolls sideways:
+//
+//   Card name                              <- phone.title
+//   Win 56.2%   Games 85   Play rate 40%   <- phone.keys
+//   ▸ More                                 <- every other column
+//
+// It reuses the table's header and format options, so labels and colours match.
+// phone options (all optional):
+//   title     column name or d => text; default the first column
+//   subtitle  column name or d => text, shown small next to the title
+//   keys      columns for the summary line; default the next three
+//   tableStyle  styles applied to the table only (not the phone cards)
+// A sort dropdown replaces the clickable headers, and rows come PHONE_PAGE at a
+// time behind a "Show more" button.
+
+const PHONE_PAGE = 20;
+
+export function dataTable(Inputs, rows, options = {}, phone = {}) {
+  if (isPhone()) return rowCards(rows, options, phone);
+  const table = Inputs.table(rows, options);
+  Object.assign(table.style, phone.tableStyle ?? {});
+  return table;
+}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c != null));
+  return node;
+}
+
+const accessor = f => f == null ? null : typeof f === "function" ? f : d => d[f];
+
+// Nulls last whichever way the column is sorted.
+const compareBy = (col, desc) => (a, b) => {
+  const x = a[col], y = b[col];
+  if (x == null || y == null) return (x == null) - (y == null);
+  return (x < y ? -1 : x > y ? 1 : 0) * (desc ? -1 : 1);
+};
+
+function rowCards(rows, {columns, header = {}, format = {}, sort, reverse}, phone) {
+  columns = columns ?? Object.keys(rows[0] ?? {});
+  const title = phone.title ?? columns[0];
+  const keys = phone.keys ?? columns.filter(c => c !== title).slice(0, 3);
+  const titleOf = accessor(title), subtitleOf = accessor(phone.subtitle);
+  const shown = new Set([title, phone.subtitle, ...keys]);
+  const rest = columns.filter(c => !shown.has(c));
+
+  const name = c => header[c] ?? String(c).replace(/_/g, " ");
+  const value = (c, d, i) => {
+    const v = format[c] ? format[c](d[c], i, rows) : d[c];
+    if (v instanceof Node) return v;
+    if (v == null || v === "" || Number.isNaN(v)) return "—";
+    return typeof v === "number" ? v.toLocaleString(undefined, {maximumFractionDigits: 2}) : String(v);
+  };
+  const field = (c, d, i) => el("span", {className: "row-card-field"},
+    el("span", {className: "row-card-label"}, name(c)), " ", value(c, d, i));
+
+  const card = (d, i) => el("div", {className: "row-card"},
+    el("div", {className: "row-card-title"}, String(titleOf(d) ?? "—"),
+      subtitleOf ? el("span", {className: "row-card-sub"}, String(subtitleOf(d) ?? "")) : null),
+    keys.length ? el("div", {className: "row-card-keys"}, ...keys.map(c => field(c, d, i))) : null,
+    rest.length ? el("details", {},
+      el("summary", {}, "More"),
+      el("div", {className: "row-card-rest"}, ...rest.map(c => field(c, d, i)))) : null
+  );
+
+  // Sort controls: a column picker and a direction button.
+  let sortCol = sort ?? "", desc = !!reverse, limit = PHONE_PAGE;
+  const picker = el("select", {className: "form-select form-select-sm"},
+    el("option", {value: ""}, "Default order"),
+    ...columns.map(c => el("option", {value: c, selected: c === sortCol}, name(c))));
+  const direction = el("button", {type: "button", className: "btn btn-sm btn-outline-secondary"});
+  const list = el("div", {className: "row-card-list"});
+  const more = el("button", {type: "button", className: "btn btn-sm btn-outline-secondary row-card-more"});
+
+  const render = () => {
+    direction.textContent = desc ? "↓ High first" : "↑ Low first";
+    direction.disabled = !sortCol;
+    const sorted = sortCol ? [...rows].sort(compareBy(sortCol, desc)) : rows;
+    list.replaceChildren(...sorted.slice(0, limit).map(card));
+    more.hidden = sorted.length <= limit;
+    more.textContent = `Show more (${sorted.length - limit} left)`;
+  };
+
+  picker.onchange = () => {
+    sortCol = picker.value;
+    // Numbers read best high to low, names A to Z.
+    const sample = rows.find(d => d[sortCol] != null)?.[sortCol];
+    desc = typeof sample === "number";
+    limit = PHONE_PAGE;
+    render();
+  };
+  direction.onclick = () => { desc = !desc; render(); };
+  more.onclick = () => { limit += PHONE_PAGE; render(); };
+  render();
+
+  if (rows.length === 0) return el("p", {className: "text-muted"}, "No rows match the current filters.");
+  return el("div", {className: "row-cards"},
+    rows.length > 1 ? el("div", {className: "row-card-sort"}, el("span", {}, "Sort"), picker, direction) : null,
+    list, more);
 }

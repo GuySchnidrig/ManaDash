@@ -120,6 +120,11 @@ standingCell = x => htl.html`<span style="font-weight: ${x === 1 ? 700 : 400};
   font-variant-numeric: tabular-nums">${x}</span>`
 ```
 
+```{ojs}
+//| output: false
+import {dataTable} from "./charts.js"
+```
+
 # Main Content
 
 ## Row
@@ -128,7 +133,7 @@ standingCell = x => htl.html`<span style="font-weight: ${x === 1 ? 700 : 400};
 //| title: "Vintage Cube Standings"
 standingsRows.length === 0
   ? html`<p class="text-muted">No standings match the current filters.</p>`
-  : Inputs.table(standingsRows, {
+  : dataTable(Inputs, standingsRows, {
       columns: [
         "season_draft_label", "player", "match_points", "standing",
         "game_points", "games_played", "MWP", "OMP", "GWP", "OGP"
@@ -163,5 +168,9 @@ standingsRows.length === 0
       },
       rows: 30,
       layout: "auto"
+    }, {
+      title: "player",
+      subtitle: "season_draft_label",
+      keys: ["standing", "match_points", "GWP"]
     })
 ```

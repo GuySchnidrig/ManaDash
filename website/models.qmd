@@ -1,0 +1,262 @@
+---
+title: "How the Numbers Work"
+format:
+  html:
+    theme:
+      light: [sandstone, custom.scss]
+      dark:  [darkly, custom.scss, custom-dark.scss]
+    toc: true
+    toc-title: "On this page"
+    page-layout: article
+---
+
+The three card pages all try to answer one question: **does this card help you win?**
+They answer it in different ways, from simple counting to statistical models.
+This page explains each one in plain words, plus every term you will see there.
+At the end: how the [Elo rating](#elo) is calculated.
+
+::: {.callout-tip}
+## The short version
+
+- **[Card Stats](cards.qmd)**: simple counting. How often a card is played, and how often decks with it win.
+- **[Card Impact](card_impact.qmd)**: a model that asks whether a card wins *more than you would expect*, given who played it and in which deck.
+- **[Card Groups](card_groups.qmd)**: the same idea for groups of similar cards (e.g. Fetchlands) instead of single cards.
+:::
+
+## Why not just look at win rates? {#why}
+
+A card's raw win rate is misleading for two reasons:
+
+1. **Who plays it.** Strong players pick strong cards *and* win a lot anyway. A card that
+   only the best player drafts will look great even if it does nothing.
+2. **Luck.** A card seen in 10 games can easily show 70% or 30% by chance. You need many
+   games before a win rate means much.
+
+The models on Card Impact and Card Groups correct for the first problem, and the
+"shrunk" estimates correct for the second. Still, everything here shows **what goes together
+with winning**, not proof that a card *causes* wins.
+
+## Card Stats {#card-stats}
+
+[Open Card Stats](cards.qmd)
+
+Counting, one season at a time (or all seasons together).
+
+**Play rate when opened**
+: Out of the drafts where the card was actually in the packs, how often it ended up in a
+  deck. A high play rate means players like it. Smaller drafts leave part of the cube in the
+  box, so it is divided by the number of drafts the card was likely opened in, not all drafts.
+
+**Game win rate (raw)**
+: Games won by decks with this card, divided by games played. No corrections at all.
+
+**Adjusted win rate**
+: Only for "Season-All". The win rate from the Card Impact model (the shrunk estimate, see
+  below): corrected for player skill and archetypes, and pulled towards the average when there
+  is little data. This is the fairer number.
+
+**95% interval (low / high)**
+: The range the card's true adjusted win rate is very likely in. Narrow means we are fairly sure.
+
+### The four corners
+
+The big chart splits cards into four groups, using two dashed lines: the overall average win
+rate (across) and the median play rate (up and down).
+
+| Corner | Meaning |
+|---|---|
+| **Staples** | Played a lot and winning. The core of the cube. |
+| **Underrated** | Winning, but rarely played. Maybe worth picking more often. |
+| **Overrated** | Played a lot, but not winning. Popular, maybe not as good as people think. |
+| **Cut candidates** | Rarely played and not winning (or never played). First in line to leave the cube. |
+
+The **Underrated** and **Cut Candidates** lists show the top cards from those corners.
+
+**Raw Win Rate vs Games** plots every card's raw win rate against how many games it has. Cards
+on the left (few games) jump around a lot; that is mostly luck. Trust the cards on the right more.
+
+**Filters**: *Only current cube* hides cards that are no longer in the cube. *Min Games Played*
+hides cards with too few games to say much.
+
+## Card Impact {#card-impact}
+
+[Open Card Impact](card_impact.qmd)
+
+For each card played in at least 6 decks, the model looks at every game and asks:
+**do decks with this card win more often than decks without it, once we account for other
+things that also decide games?** All seasons are pooled together, so there is no season filter.
+Drawn games are left out.
+
+### The models
+
+Each model adds one more thing to account for:
+
+| Model | Accounts for | In plain words |
+|---|---|---|
+| **v0 (base)** | Player skill (Elo difference) | "Is the card good, or are its players just good?" |
+| **v1** | + own archetype | "...or is it just in a strong archetype?" |
+| **v2 (full)** | + opponent's archetype | "...or did it just face easy matchups?" |
+| **Shrunk v2 (recommended)** | v2, then pulled towards its group's average | "...and don't overreact to a lucky streak." |
+
+**Shrunk** is the best single number for ranking cards. A card with little data is pulled
+strongly towards the average of similar cards (its group, e.g. other Fetchlands, or all cards
+if it is in no group). A card with lots of data mostly keeps its own result. This stops
+a card that went 8–2 once from topping the list.
+
+### The charts
+
+**Effect Size**
+: The 25 cards with the biggest effect. The dot is the best guess, the line is the 95%
+  interval. Right of the line at 1 = helps winning, left = hurts.
+
+**Effect vs Evidence**
+: For the normal models, effect (across) against how sure we are (up): the cards top-left and
+  top-right are the clear results. For Shrunk, the raw v2 lift (across) against the shrunk lift
+  (up): it shows how much each card was pulled towards its group.
+
+### Why are so few cards "significant"? {#few-significant}
+
+On Shrunk v2 you will often see only one or two cards whose interval excludes 1 (Black Lotus,
+for example), even though the top of the list clearly makes sense. That is not a bug. There is
+simply not enough data yet to *prove* that most single cards matter:
+
+1. **Each card is in very few decks.** The cube has one copy of each card, so a card can be in
+   at most one deck per draft. Most cards have only been in a few dozen decks so far. That is
+   too little to tell a card that is a few percent better from one that just got lucky.
+2. **Test hundreds of cards and some look great by luck.** Flip 500 coins ten times each and a
+   few will land heads 8 times. The same happens with cards. That is why the stricter
+   *p (FDR)* check finds almost nothing on the normal models.
+3. **Shrinking is careful on purpose.** The model sees that cards in a cube this strong are
+   mostly close to each other, so it trusts a short hot streak very little. A card that won
+   10 points more than expected might end up at +4 after shrinking, with an interval that
+   still reaches below 1.
+
+**How to use it:** trust the *ranking* (the order of the cards) more than the yes/no
+"significant" label, and look at the **Chance it helps** column. A card with 95% is very
+likely good, even if its interval still touches 1. With every new draft the intervals get
+narrower, and more cards will cross the line.
+
+## Card Groups {#card-groups}
+
+[Open Card Groups](card_groups.qmd)
+
+The same question as Card Impact, for **groups of similar cards** (e.g. Fetchlands, Dual lands).
+Single cards often have too few games; a group has many more. Two kinds of model:
+
+| Model | Question |
+|---|---|
+| **Joint, per extra card (recommended)** | "What does *one more* card of this group in a deck do?" All groups are in one model together, and it also accounts for how many colours the deck plays. |
+| **v0, v1, v2** | "Do decks with *at least one* card of this group win more?" One group at a time, with the same controls as on Card Impact. |
+
+The joint model is more reliable. Groups often show up together (decks with Fetchlands also
+have Dual lands), and looking at them one at a time lets each take credit for the others.
+Counting colours stops mana-fixing groups from simply standing in for "this is a 3-colour deck".
+
+## Elo rating {#elo}
+
+[Open Elo](player_elo.qmd)
+
+Elo is a skill rating, the same idea as in chess. It goes up when you win and down when you
+lose, and **how much** depends on who you played.
+
+**How it works**
+
+1. **Everyone starts at 1000.** Players from the early seasons start from their older ratings
+   instead, carried over from before Season 4.
+2. **Before each match, Elo predicts the winner.** The bigger the gap between two ratings, the
+   more the stronger player is expected to win. A 100-point gap means about a 64% chance
+   for the higher-rated player; equal ratings mean 50%.
+3. **After the match, both ratings move.** The winner gains exactly what the loser loses. Beat
+   someone you were expected to beat and you gain a little; beat someone stronger (an upset)
+   and you gain a lot.
+4. **Close wins count less.** A 2–1 win moves ratings by only two thirds as much as a clean 2–0.
+5. **The step size is fixed** (K = 32): one match can move a rating by at most 32 points.
+
+**Example** (player A at 1100, player B at 1000; A is expected to win 64% of the time):
+
+| Result | A | B |
+|---|---|---|
+| A wins 2–0 | +11.5 | −11.5 |
+| A wins 2–1 | +7.7 | −7.7 |
+| B wins 2–0 (upset) | −20.5 | +20.5 |
+
+**Good to know**
+
+- Ratings are updated after **every match**, in the order they were played, and are never
+  reset: they carry over from season to season.
+- **Skipping a draft** does not change your rating; it just stays where it was.
+- Matches against a **missing player** (a bye or a no-show) do not count.
+- Other results (e.g. 1–1 with a draw) count as the share of games won, with a draw worth half.
+- The card models use each player's Elo from *before* the draft, so a draft's own results
+  never affect its own skill correction.
+
+## Glossary {#glossary}
+
+**Odds ratio (OR)**
+: How the card changes the odds of winning. **1 = no effect**, above 1 = wins more (1.2 is 20%
+  better odds), below 1 = wins less. On Card Groups' joint model it is *per extra card* ("OR per card").
+
+**Win rate lift**
+: The same effect in a more familiar form: how many percentage points the win rate changes, from
+  a 50% starting point. +3% means roughly 50% → 53%. *Shrunk lift* is the lift after shrinking;
+  *Raw v2 lift* is the v2 lift before it.
+
+**95% interval / CI (CI low, CI high)**
+: The range the true effect is very likely in. If the whole range is above 1 (or above 0% lift),
+  the card is quite clearly good; if it includes 1, we can't tell yet.
+
+**Interval excludes 1**
+: The 95% interval lies entirely above or below 1: a clear result. Few cards reach this yet;
+  see [why](#few-significant).
+
+**Chance it helps** {#chance-it-helps}
+: Shrunk v2 only. How likely it is that the card really improves your win rate (its true
+  effect is above zero), given everything the model knows. 50% means "no idea, could go either
+  way"; 90% or more is a strong sign the card is good; 10% or less that it hurts. Unlike
+  "significant", this is not yes/no, so a card with little data can still show 80%
+  ("probably good, not sure yet"). It is read off the shrunk estimate and its 95% interval:
+  a card whose interval just touches 1 has roughly a 97% chance.
+
+**p-value (p)**
+: How likely a result this strong is by pure luck if the card did nothing. Small is good evidence;
+  below 0.05 is the usual line.
+
+**p (FDR) / FDR significant**
+: The p-value corrected for testing hundreds of cards at once. Test enough cards and some will
+  look great by luck; this correction removes most of those. Stricter, and more trustworthy.
+
+**Own data kept**
+: Shrunk only. How much of the card's own result is kept (100% = all of it). The rest comes
+  from its group's average. Low means the card has too little data to stand on its own.
+
+**Group**
+: The card group used as the "similar cards" average for shrinking.
+
+**Decks / Games**
+: How much evidence there is. Decks is the better measure: one deck plays about 9 games, and
+  those games are not independent.
+
+**Elo**
+: A player skill rating, see [Elo rating](#elo). The models use each player's Elo *before* the draft.
+
+**Archetype**
+: The deck's strategy (Aggro, Control, ...). Some archetypes win more, so the models account for it.
+
+**Coefficient (Coef) and SE**
+: The raw model output behind the odds ratio (OR = e^coef), and its uncertainty (standard error).
+  You can mostly ignore these.
+
+**AIC / Best AIC**
+: A score for how well a model fits, with a penalty for extra parts. Lower is better. *Best AIC*
+  says which of v0, v1, v2 fits that card's data best.
+
+**OR CV**
+: Card Groups only. How much the odds ratio changes between v0, v1 and v2. Small means the result
+  is stable no matter which controls are used.
+
+**Avg cards in deck**
+: Card Groups' joint model. How many cards of the group a deck has, when it has any.
+
+**OR w/o colour control**
+: Card Groups' joint model. The odds ratio if the deck's colour count is *not* accounted for.
+  A big difference means the group mostly shows up in many-colour decks.

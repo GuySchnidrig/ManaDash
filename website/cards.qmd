@@ -148,6 +148,8 @@ viewof minGames = Inputs.number([0, Infinity], {
 })
 ```
 
+<a class="info-link btn btn-sm btn-outline-secondary" href="models.html#card-stats"><i class="bi bi-info-circle"></i> How this page works</a>
+
 ```{ojs}
 //| output: false
 statsData = transpose(card_stats)
@@ -241,7 +243,7 @@ listCard = (rows, colour, empty) => rows.length === 0
 
 ```{ojs}
 //| output: false
-import {fitPlot, truncate} from "./charts.js"
+import {fitPlot, truncate, dataTable} from "./charts.js"
 ```
 
 # Main Content
@@ -296,20 +298,10 @@ plotted.length === 0
 ```
 
 ```{ojs}
-//| title: "Raw Win Rate vs Games, with the Range Expected from Luck (95%)"
+//| title: "Raw Win Rate vs Games"
 {
   const rows = filtered.filter(d => d.game_win_rate != null && d.games_played > 0);
   if (rows.length === 0) return html`<p class="text-muted">No cards match the current filters.</p>`;
-
-  // Band: where a card with a true 50% win rate lands 95% of the time.
-  const nMin = Math.max(1, d3.min(rows, d => d.games_played));
-  const nMax = d3.max(rows, d => d.games_played);
-  const band = d3.range(0, 101).map(i => {
-    const n = nMin * Math.pow(nMax / nMin, i / 100);
-    return {n, lo: Math.max(0, overall_win_rate - luck(n)), hi: Math.min(1, overall_win_rate + luck(n))};
-  });
-  const beyond = d => Math.abs(d.game_win_rate - overall_win_rate) > luck(d.games_played)
-    ? "Beyond luck" : "Within luck";
 
   return fitPlot(Plot, (width, height) => ({
     width,
@@ -320,21 +312,18 @@ plotted.length === 0
     y: {label: "Game win rate (raw)", tickFormat: ".0%", grid: true,
         domain: [d3.min(rows, d => d.game_win_rate) - 0.03, d3.max(rows, d => d.game_win_rate) + 0.03]},
     r: {range: [2, 8]},
-    color: {domain: ["Beyond luck", "Within luck"],
-            range: ["var(--bs-primary)", "var(--bs-secondary)"], legend: true, label: null},
     marks: [
-      Plot.areaY(band, {x: "n", y1: "lo", y2: "hi", fill: "var(--bs-secondary)", fillOpacity: 0.15}),
       Plot.ruleY([overall_win_rate], {stroke: "gray", strokeDasharray: "4,4", strokeOpacity: 0.6}),
       Plot.dot(rows, {
         x: "games_played",
         y: "game_win_rate",
         r: "games_played",
-        fill: beyond,
+        fill: "var(--bs-primary)",
         fillOpacity: 0.7,
         stroke: "var(--bs-body-bg)",
         strokeWidth: 0.5,
         channels: {Card: "card_name"},
-        tip: {format: {Card: true, x: ",.0f", y: ".1%", r: false, fill: false}}
+        tip: {format: {Card: true, x: ",.0f", y: ".1%", r: false}}
       })
     ]
   }));
@@ -361,7 +350,7 @@ listCard(cutList, "var(--bs-danger)", "No cut candidates in the current selectio
 
 ```{ojs}
 //| title: "Detailed Card Statistics"
-Inputs.table(filtered, {
+dataTable(Inputs, filtered, {
   columns: [
     "card_name", ...(useAdjusted ? ["group_name"] : []),
     "mainboard_rate", "drafts_with_card", "games_played", "game_win_rate",
@@ -394,5 +383,10 @@ Inputs.table(filtered, {
   reverse: true,
   rows: 20,
   layout: "auto"
+}, {
+  title: "card_name",
+  keys: useAdjusted
+    ? ["adj_win_rate", "game_win_rate", "games_played", "mainboard_rate"]
+    : ["game_win_rate", "games_played", "mainboard_rate"]
 })
 ```

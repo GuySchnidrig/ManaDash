@@ -63,6 +63,8 @@ INITIAL_PLAYERS = (
 
 ## {.sidebar}
 
+<a class="info-link btn btn-sm btn-outline-secondary mb-2" href="models.html#elo"><i class="bi bi-info-circle"></i> How Elo works</a>
+
 ```{python}
 #| echo: false
 import html

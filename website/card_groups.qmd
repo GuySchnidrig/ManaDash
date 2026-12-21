@@ -145,6 +145,8 @@ viewof sigOnly = Inputs.toggle({
 })
 ```
 
+<a class="info-link btn btn-sm btn-outline-secondary" href="models.html#card-groups"><i class="bi bi-info-circle"></i> How this page works</a>
+
 ```{ojs}
 //| output: false
 groupsData = transpose(group_stats)
@@ -231,7 +233,7 @@ pCell = p => htl.html`<span style="color: ${
 
 ```{ojs}
 //| output: false
-import {fitPlot, truncate} from "./charts.js"
+import {fitPlot, truncate, dataTable} from "./charts.js"
 ```
 
 # Main Content
@@ -338,7 +340,7 @@ import {fitPlot, truncate} from "./charts.js"
 ## Column   {height="20%"}
 ```{ojs}
 //| title: "Detailed Group Statistics"
-Inputs.table(groupRows, {
+dataTable(Inputs, groupRows, {
   columns: isJoint
     ? ["group_name", "n_games_with_group", "mean_count_when_present", "or",
        "or_lower", "or_upper", "win_rate_lift_pct", "p", "p_adj",
@@ -378,5 +380,8 @@ Inputs.table(groupRows, {
   },
   rows: 20,
   layout: "auto"
+}, {
+  title: "group_name",
+  keys: ["win_rate_lift_pct", "n_games_with_group", "p_adj"]
 })
 ```

@@ -38,6 +38,9 @@ website:
         text: Season Ranking
       - href: standings.qmd
         text: Standings
+      - href: models.qmd
+        text: Info
+        icon: info-circle
     right:
       - icon: github
         href: https://github.com/GuySchnidrig/ManaDash/ 

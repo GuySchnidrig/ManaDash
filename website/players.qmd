@@ -286,7 +286,7 @@ num = d => (d == null || isNaN(d)) ? "" : d3.format(".2f")(d)
 //| output: false
 // Sorts descending by `y`, optionally keeps the top `top` rows, and draws a bar
 // chart. `rule` adds the 50% reference line.
-import {fitPlot, barOptions} from "./charts.js"
+import {fitPlot, barOptions, dataTable} from "./charts.js"
 
 function barChart(data, {x, y, yLabel, colors, top, rule = false, yMin} = {}) {
   const rows = data
@@ -302,12 +302,12 @@ function barChart(data, {x, y, yLabel, colors, top, rule = false, yMin} = {}) {
 ```{ojs}
 //| output: false
 // Replaces the Dash DataTable: a search box plus a sortable, paged table.
-function searchTable(rows, options = {}) {
+function searchTable(rows, options = {}, phone = {}) {
   const search = Inputs.search(rows, {placeholder: "Filter rows…"});
   const out = document.createElement("div");
 
   const render = () => out.replaceChildren(
-    Inputs.table(search.value, {layout: "auto", ...options})
+    dataTable(Inputs, search.value, {layout: "auto", ...options}, phone)
   );
 
   search.addEventListener("input", render);
@@ -381,6 +381,10 @@ searchTable(forSelection(playerStatsData), {
     average_gwp: pctRaw,
     average_ogp: pctRaw
   }
+}, {
+  title: "player",
+  subtitle: "season_id",
+  keys: ["avg_points_per_draft", "games_played", "total_wins", "total_points"]
 })
 ```
 
@@ -403,6 +407,10 @@ searchTable(forSelection(playerVsData), {
     game_win_rate_vs: pct,
     match_win_rate_vs: pct
   }
+}, {
+  title: d => `vs ${d.opponent}`,
+  subtitle: d => `${d.player} · ${d.season_id}`,
+  keys: ["match_win_rate_vs", "game_win_rate_vs", "matches_played_vs"]
 })
 ```
 
@@ -413,7 +421,8 @@ searchTable(forSelection(playerVsData), {
 // Only ever TOP_CARDS rows, so no search box, and lift Inputs.table's default
 // ~11-row max-height (sized for 22px rows; this theme's rows are taller).
 {
-  const table = Inputs.table(forSelection(mostPlayedCardsData), {
+  // Shrink to the widest card name instead of spanning the whole card.
+  return dataTable(Inputs, forSelection(mostPlayedCardsData), {
     layout: "auto",
     header: {
       season_id: "Season",
@@ -422,12 +431,11 @@ searchTable(forSelection(playerVsData), {
       card_name: "Card Name",
       pick_count: "Pick Count"
     }
+  }, {
+    title: d => `${d.rank}. ${d.card_name}`,
+    keys: ["pick_count"],
+    tableStyle: {maxHeight: "none", width: "max-content", maxWidth: "100%"}
   });
-  table.style.maxHeight = "none";
-  // Shrink to the widest card name instead of spanning the whole card.
-  table.style.width = "max-content";
-  table.style.maxWidth = "100%";
-  return table;
 }
 ```
 
@@ -438,14 +446,9 @@ searchTable(forSelection(playerVsData), {
 // Summary row on top, then all power pieces with how often each was picked.
 // Both are short, so no search box and no max-height (see Most Played Cards).
 {
-  const compact = table => {
-    table.style.maxHeight = "none";
-    table.style.width = "max-content";
-    table.style.maxWidth = "100%";
-    return table;
-  };
+  const tableStyle = {maxHeight: "none", width: "max-content", maxWidth: "100%"};
 
-  const summary = compact(Inputs.table(forSelection(powerPiecesData), {
+  const summary = dataTable(Inputs, forSelection(powerPiecesData), {
     layout: "auto",
     header: {
       season_id: "Season",
@@ -458,13 +461,18 @@ searchTable(forSelection(playerVsData), {
       most_picked_power_count: "Times Picked"
     },
     format: {avg_power_per_draft: num}
-  }));
+  }, {
+    title: "player",
+    subtitle: "season_id",
+    keys: ["power_count", "avg_power_per_draft", "most_picked_power_card"],
+    tableStyle
+  });
 
-  const picks = compact(Inputs.table(forSelection(powerPiecePicksData), {
+  const picks = dataTable(Inputs, forSelection(powerPiecePicksData), {
     layout: "auto",
     columns: ["card_name", "pick_count"],
     header: {card_name: "Power Piece", pick_count: "Times Picked"}
-  }));
+  }, {title: "card_name", keys: ["pick_count"], tableStyle});
   picks.style.marginTop = "1.5rem";
 
   return html`<div>${summary}${picks}</div>`;
@@ -492,6 +500,10 @@ searchTable(forSelection(archetypeWinrateData), {
     game_win_rate: pct,
     match_win_rate: pct
   }
+}, {
+  title: d => d.archetype ?? d.archtype,
+  subtitle: d => `${d.player} · ${d.season_id}`,
+  keys: ["game_win_rate", "games_played", "match_win_rate"]
 })
 ```
 
@@ -515,6 +527,10 @@ searchTable(forSelection(decktypeWinrateData), {
     game_win_rate: pct,
     match_win_rate: pct
   }
+}, {
+  title: "decktype",
+  subtitle: d => `${d.player} · ${d.season_id}`,
+  keys: ["game_win_rate", "games_played", "match_win_rate"]
 })
 ```
 
@@ -538,5 +554,9 @@ searchTable(forSelection(cardWinrateData), {
     game_win_rate: pct,
     match_win_rate: pct
   }
+}, {
+  title: "card_name",
+  subtitle: d => `${d.player} · ${d.season_id}`,
+  keys: ["game_win_rate", "games_played", "match_win_rate"]
 })
 ```

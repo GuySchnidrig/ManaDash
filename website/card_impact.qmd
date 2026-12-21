@@ -107,6 +107,14 @@ if HAS_SHRUNK:
         "shrunk_lift_pct": "lift_pct", "v2_win_rate_lift_pct": "raw_lift_pct",
     })
     shrunk.insert(0, "model", "shrunk")
+    # Chance the card's true effect is above zero ("it helps"), read off the
+    # shrunk estimate and its uncertainty: Phi(coef / se). Shrunk only: for the
+    # plain GLMs this number would just be a one-sided p-value in disguise.
+    from math import erf, sqrt
+    shrunk["p_better"] = [
+        0.5 * (1 + erf(c / s / sqrt(2))) if pd.notna(c) and pd.notna(s) and s > 0 else np.nan
+        for c, s in zip(shrunk["coef"], shrunk["se"])
+    ]
     shrunk["sig_raw"] = (shrunk["ci_lower"] > 1) | (shrunk["ci_upper"] < 1)
     shrunk["sig_fdr"] = False
     shrunk["separation"] = False
@@ -186,6 +194,8 @@ viewof cardSearch = Inputs.text({
   submit: false
 })
 ```
+
+<a class="info-link btn btn-sm btn-outline-secondary" href="models.html#card-impact"><i class="bi bi-info-circle"></i> How this page works</a>
 
 ```{ojs}
 //| output: false
@@ -267,6 +277,17 @@ liftCell = x => x == null
       x > 0 ? "var(--bs-success)" : x < 0 ? "var(--bs-danger)" : "inherit"
     }; font-weight: 600">${x > 0 ? "+" : ""}${x.toFixed(1)}%</span>`
 
+// Chance it helps: >99% and <1% rather than 100% / 0%, which would overstate it.
+chanceText = x => x > 0.99 ? ">99%" : x < 0.01 ? "<1%" : `${Math.round(x * 100)}%`
+chanceCell = x => x == null
+  ? htl.html`<span style="opacity: 0.5;">—</span>`
+  : htl.html`<span style="color: ${
+      x >= 0.9 ? "var(--bs-success)" : x <= 0.1 ? "var(--bs-danger)" : "inherit"
+    }; font-weight: ${x >= 0.9 || x <= 0.1 ? 600 : 400}">${chanceText(x)}</span>`
+chanceChannel = isShrunk
+  ? {"Chance it helps": d => d.p_better == null ? "—" : chanceText(d.p_better)}
+  : {}
+
 orCell = x => x == null
   ? htl.html`<span style="opacity: 0.5;">—</span>`
   : htl.html`${x.toFixed(2)}`
@@ -274,7 +295,7 @@ orCell = x => x == null
 
 ```{ojs}
 //| output: false
-import {fitPlot, truncate} from "./charts.js"
+import {fitPlot, truncate, dataTable} from "./charts.js"
 ```
 
 # Main Content
@@ -364,6 +385,7 @@ forestData.length === 0
             OR: d => d.odds_ratio.toFixed(2),
             CI: d => `${d.ci_lower.toFixed(2)} – ${d.ci_upper.toFixed(2)}`,
             p: d => d.p == null ? "—" : d.p.toExponential(1),
+            ...chanceChannel,
             "CI clipped": d => d.clipped ? "yes" : "no"
           },
           tip: {format: {x: false, y: false, fill: false, r: false}}
@@ -403,7 +425,8 @@ estimable.length === 0
             Card: "card_name",
             Group: d => d.group_name ?? "—",
             Decks: "n_decks",
-            "Own data kept": d => `${Math.round(100 * d.shrinkage_weight)}%`
+            "Own data kept": d => `${Math.round(100 * d.shrinkage_weight)}%`,
+            ...chanceChannel
           },
           tip: {format: {x: ".1f", y: ".1f", r: false, fill: false}}
         })
@@ -452,9 +475,9 @@ estimable.length === 0
 
 ```{ojs}
 //| title: "Detailed Estimates (pooled across all seasons)"
-Inputs.table(filtered, {
+dataTable(Inputs, filtered, {
   columns: isShrunk
-    ? ["card_name", "group_name", "n_decks", "n_games", "lift_pct", "raw_lift_pct",
+    ? ["card_name", "group_name", "n_decks", "n_games", "lift_pct", "p_better", "raw_lift_pct",
        "odds_ratio", "ci_lower", "ci_upper", "shrinkage_weight"]
     : ["card_name", "n_decks", "n_games", "coef", "se", "odds_ratio",
        "ci_lower", "ci_upper", "p", "p_adj", "lift_pct", "best_model"],
@@ -471,6 +494,7 @@ Inputs.table(filtered, {
     p: "p",
     p_adj: "p (FDR)",
     lift_pct: isShrunk ? "Shrunk lift" : "Win rate lift",
+    p_better: "Chance it helps",
     raw_lift_pct: "Raw v2 lift",
     shrinkage_weight: "Own data kept",
     best_model: "Best AIC"
@@ -486,17 +510,22 @@ Inputs.table(filtered, {
     p_adj: pCell,
     lift_pct: liftCell,
     raw_lift_pct: liftCell,
+    p_better: chanceCell,
     shrinkage_weight: x => x == null ? "—" : `${Math.round(100 * x)}%`
   },
   align: {
     n_decks: "right", n_games: "right", coef: "right", se: "right", odds_ratio: "right",
     ci_lower: "right", ci_upper: "right", p: "right", p_adj: "right",
-    lift_pct: "right", raw_lift_pct: "right", shrinkage_weight: "right"
+    lift_pct: "right", p_better: "right", raw_lift_pct: "right", shrinkage_weight: "right"
   },
   // Inputs.table only sorts by a displayed column.
   sort: "lift_pct",
   reverse: true,
   rows: 20,
   layout: "auto"
+}, {
+  title: "card_name",
+  subtitle: isShrunk ? "group_name" : null,
+  keys: isShrunk ? ["lift_pct", "p_better", "n_games"] : ["lift_pct", "n_games", "p_adj"]
 })
 ```
