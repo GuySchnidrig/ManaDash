@@ -1,0 +1,32 @@
+name: Keep card image cache warm
+
+# GitHub deletes caches that go unused for 7 days. Restoring the card image
+# cache every 5 days counts as using it, so deploys never have to download
+# every image from Scryfall again. Nothing is built or deployed.
+on:
+  schedule:
+    - cron: '17 4 */5 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  touch-cache:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore card images
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: website/images/cards
+          key: card-images-
+          restore-keys: card-images-
+
+      - name: Report
+        run: |
+          if [ -z "${{ steps.restore.outputs.cache-matched-key }}" ]; then
+            echo "::warning::No card image cache found; the next deploy will download all images."
+          else
+            echo "Cache ${{ steps.restore.outputs.cache-matched-key }} kept warm: $(ls website/images/cards | wc -l) images."
+          fi
