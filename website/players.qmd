@@ -758,6 +758,7 @@ previewPanel = cardPreview({
     ?? forSelection(signatureData).find(isSel)
     ?? topCard),
   hint: "Hover a card in the tables to preview it. Click it to keep it here.",
+  lines: 6,
   info: d => htl.html`
     <div style="font-weight: 600;">${d.card_name}${isSel(d) ? " (selected)" : ""}</div>
     ${d.rank != null ? htl.html`<div>#${d.rank} ${d.lift_pp != null ? "signature card" : "most played"}</div>` : ""}

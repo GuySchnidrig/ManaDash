@@ -86,9 +86,12 @@ export function fitPlot(Plot, options) {
 // preview panel: panel.show(datum) while the pointer is on a dot, and
 // panel.show(null) (back to the panel's default card) when it leaves. Plot fires
 // a bubbling "input" event with the hovered datum as the figure's value.
+// A finger "leaves" as soon as it lifts, so a tapped card stays shown.
 export function withCardPreview(box, panel) {
   box.addEventListener("input", e => panel.show(e.target.value ?? null));
-  box.addEventListener("pointerleave", () => panel.show(null));
+  box.addEventListener("pointerleave", e => {
+    if (e.pointerType !== "touch") panel.show(null);
+  });
   return box;
 }
 
@@ -99,13 +102,18 @@ export function withCardPreview(box, panel) {
 // with the hint still below it), else just the hint. Hover updates the DOM
 // directly, so charts are not redrawn while the mouse moves. Styles:
 // .card-preview in custom.scss.
+// The text always takes `lines` lines, each cut short with "…" (full text on
+// hover), so the image never changes size from one card to the next. The hint
+// shows until the first hover or selection on the page, then the image takes
+// its space for good.
 export function cardPreview({fallback = () => null, initial = () => null,
-                             info = d => d.card_name, hint = ""} = {}) {
+                             info = d => d.card_name, hint = "", lines = 5} = {}) {
   const img = el("img", {alt: ""});
   // The holder takes the height the text leaves free; the image fits inside it
   // at its own shape, so the rounded corners sit on the card itself.
   const holder = el("div", {className: "card-preview-img"}, img);
   const text = el("div", {className: "card-preview-info"});
+  text.style.height = `calc(${lines} * 1.35em)`;
   const hintEl = el("p", {className: "text-muted card-preview-hint"}, hint);
   const panel = el("div", {className: "card-preview"}, holder, text, hintEl);
 
@@ -114,15 +122,19 @@ export function cardPreview({fallback = () => null, initial = () => null,
     d = d ?? fallback();
     const isInitial = d == null;
     if (isInitial) d = initial();
+    // After the first hover or selection the hint has done its job: it goes
+    // for good and the image takes its space (one resize, then stable).
+    if (d && !isInitial) cardPreview.hintSeen = true;
+    hintEl.style.display = cardPreview.hintSeen ? "none" : "";
     if (d === current && isInitial === currentInitial) return;
     current = d;
     currentInitial = isInitial;
-    hintEl.style.display = d && !isInitial ? "none" : "";
     holder.style.display = d?.image_src ? "" : "none";
     if (d?.image_src && img.getAttribute("src") !== d.image_src) img.src = d.image_src;
     img.alt = d?.card_name ?? "";
     const body = d ? info(d, {initial: isInitial}) : null;
     text.replaceChildren(...(body == null ? [] : [].concat(body)));
+    for (const line of text.querySelectorAll("div")) line.title = line.textContent.trim().replace(/\s+/g, " ");
   };
   panel.show(null);
   return panel;
@@ -130,10 +142,39 @@ export function cardPreview({fallback = () => null, initial = () => null,
 
 // onPick(box, pick) calls pick(datum) when a fitPlot chart is clicked: the
 // datum of the dot under the pointer (Plot's tip), or null on empty space.
+// Picking redraws the charts, and on phones a redrawn chart is empty (no
+// height) until its first frame, so the page would jump: keep it where it is.
 export function onPick(box, pick) {
   box.style.cursor = "pointer";
-  box.addEventListener("click", () => pick(box.plotNode?.value ?? null));
+  box.addEventListener("click", () => {
+    holdScroll(box);
+    pick(box.plotNode?.value ?? null);
+  });
   return box;
+}
+
+// Keeps the page (and any scrolled box around `node`) at its current scroll
+// position for `ms`, while cells redraw. Stops as soon as the user scrolls.
+function holdScroll(node, ms = 800) {
+  const saved = [];
+  for (let n = node.parentElement; n; n = n.parentElement)
+    if (n.scrollTop) saved.push([n, n.scrollTop]);
+  const doc = document.scrollingElement;
+  if (doc && !saved.some(([n]) => n === doc)) saved.push([doc, doc.scrollTop]);
+
+  let stop = false;
+  const cancel = () => { stop = true; };
+  const opts = {once: true, passive: true};
+  addEventListener("touchstart", cancel, opts);
+  addEventListener("wheel", cancel, opts);
+  const end = performance.now() + ms;
+  const tick = () => {
+    if (stop) return;
+    for (const [n, top] of saved) if (n.scrollTop !== top) n.scrollTop = top;
+    if (performance.now() < end) requestAnimationFrame(tick);
+    else { removeEventListener("touchstart", cancel); removeEventListener("wheel", cancel); }
+  };
+  requestAnimationFrame(tick);
 }
 
 // Plot options for a bar chart with one bar per category, sized to
@@ -344,7 +385,11 @@ function addHeaderTips(table, {columns, header = {}} = {}, tips) {
     // Inputs.table puts its sort arrow (▴▾) before the name.
     const text = th.textContent.trim().replace(/^[▴▾]\s*/, "");
     const hit = labels.find(([h]) => text === h || /^\W/.test(text.slice(h.length)) && text.startsWith(h));
-    if (hit) th.append(" ", infoTip(hit[1]));
+    if (!hit) continue;
+    // Inputs.table titles each header with its column name; the browser's
+    // tooltip for it would show on top of the ⓘ's definition.
+    th.removeAttribute("title");
+    th.append(" ", infoTip(hit[1]));
   }
 }
 

@@ -581,6 +581,7 @@ previewPanel = cardPreview({
     <div>OR ${orCell(d.odds_ratio)} (95% CI ${orCell(d.ci_lower)} – ${orCell(d.ci_upper)})</div>
     ${!isShrunk ? htl.html`<div>p ${pCell(d.p)} · FDR ${pCell(d.p_adj)}</div>` : ""}
     <div style="opacity: 0.8;">${d.n_decks ?? "—"} decks · ${d.n_games ?? "—"} games</div>
-    ${d.group_name ? htl.html`<div style="opacity: 0.8;">Group: ${d.group_name}</div>` : ""}`
+    <div style="opacity: 0.8;">Group: ${d.group_name ?? "—"}</div>`,
+  lines: 6
 })
 ```

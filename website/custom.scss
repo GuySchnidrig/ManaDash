@@ -75,9 +75,19 @@ $navbar-hl: #F1E6B2;
   gap: 8px;
 }
 
+// Fixed height (cardPreview's `lines`), one line per stat, so the image above
+// keeps its size whatever card is shown.
 .card-preview-info {
+  flex: none;
+  overflow: hidden;
   font-size: 13px;
   line-height: 1.35;
+
+  div {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .card-preview-hint {

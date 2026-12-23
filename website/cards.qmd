@@ -398,7 +398,7 @@ previewPanel = cardPreview({
     <div>${rateText(d)}</div>
     <div>Played ${d.mainboard_rate == null ? "—" : pct(d.mainboard_rate)} when opened</div>
     <div style="opacity: 0.8;">${playedText(d)} · ${d.games_played ?? 0} games</div>
-    ${d.group_name ? htl.html`<div style="opacity: 0.8;">Group: ${d.group_name}</div>` : ""}`
+    <div style="opacity: 0.8;">Group: ${d.group_name ?? "—"}</div>`
 })
 ```
 
