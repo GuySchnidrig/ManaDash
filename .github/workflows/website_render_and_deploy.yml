@@ -38,7 +38,7 @@ jobs:
       # Card images are served from the site itself. The cache carries them
       # between runs, so only cards new since the last deploy are downloaded.
       - name: Restore card images
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: website/images/cards
           key: card-images-${{ github.run_id }}
